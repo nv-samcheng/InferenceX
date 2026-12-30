@@ -299,6 +299,101 @@ override_1p4d_tp4_c48:
         max-running-requests: 48
         cuda-graph-max-bs-decode: 24
 
+override_2p4d_tp2_tp4_c61:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-2p4d-tp2-tp4-c61
+  roles:
+    prefill:
+      env:
+        SGLANG_ENABLE_MHC_PREFILL_PREWARM: '1'
+      args:
+        cuda-graph-max-bs-prefill: 4096
+        hicache-size: 180
+        mamba-ssm-dtype: float32
+        page-size: 256
+        speculative-algorithm: EAGLE
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
+        speculative-num-steps: 5
+        tensor-parallel-size: 2
+        disable-prefill-cuda-graph: null
+    decode:
+      env:
+        SGLANG_ENABLE_MHC_PREFILL_PREWARM: '0'
+        SGLANG_ENABLE_SERVING_WARMUP: '1'
+        SGLANG_GLM53_FLASH_PRESET: gb300-tp4-c48
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_NVIDIA_MEGAKERNEL_GLM5_NEXT_MOE_EARLY_FC1: '1'
+        SGLANG_NVIDIA_MEGAKERNEL_GLM5_NEXT_MOE_TP4_BATCH: '1'
+        SGLANG_NVIDIA_MEGAKERNEL_GLM5_NEXT_VERIFY_ROUTER: '1'
+        SGLANG_NVIDIA_MEGAKERNEL_GLM_NEXT_QUANT_ROUTE: '1'
+        SGLANG_NVIDIA_MEGAKERNEL_TP4_MHC_PIPE: '1'
+        SGLANG_NVIDIA_MEGA_ARMHC_PARALLEL_TAIL: '1'
+        SGLANG_NVIDIA_MEGA_DRAFT_EXTEND_FUSED_ROW_SELECT: '1'
+        SGLANG_NVIDIA_MEGA_KDA_PERSIST_ACQUIRE_EXIT_TICKET: '1'
+        SGLANG_NVIDIA_MEGA_KDA_PERSIST_BATCHED_K_POLL: '1'
+        SGLANG_NVIDIA_MEGA_KDA_PERSIST_FUSED_TP4: '1'
+        SGLANG_NVIDIA_MEGA_KDA_PERSIST_GATE_OFF_CRITICAL_PATH: '1'
+        SGLANG_NVIDIA_MEGA_KDA_PERSIST_PACKET6: '1'
+        SGLANG_NVIDIA_MEGA_LM_HEAD_TGV_VERIFY: '1'
+        SGLANG_NVIDIA_MEGA_MOE_ROUTER_FUSED: '1'
+        SGLANG_NVIDIA_MEGA_TP4_DRAFT_ROWS: '4'
+        SGLANG_NVIDIA_MEGA_TP4_MHC_MULTI_DIRECT: '1'
+        SGLANG_NVIDIA_MEGA_TP4_MHC_RELAY: '1'
+        SGLANG_NVIDIA_MEGA_TP4_MHC_RPC_PUSH: '1'
+        SGLANG_NVIDIA_MEGA_TP4_MHC_WIDE: '1'
+        SGLANG_NVIDIA_MEGA_VERIFY_GATE_QUANT_12: '1'
+        SGLANG_OPT_DRAFT_EXTEND_GRAPH_TOP1_PROPOSAL: '1'
+        SGLANG_OPT_DSA_B1_STAGE: '1'
+        SGLANG_OPT_DSA_BATCH_STAGE: '1'
+        SGLANG_OPT_DSA_PAD_MTP_SEED: '1'
+        SGLANG_OPT_DSA_TP4_BATCH_LN: '1'
+        SGLANG_OPT_DSA_TP4_BATCH_PAIR: '1'
+        SGLANG_OPT_DSA_TP4_QPATH: warp
+        SGLANG_OPT_GLM53_DENSE_TP4: '1'
+        SGLANG_OPT_GLM_VERIFY_BATCH_SM103: '1'
+        SGLANG_OPT_KDA_COMMIT_BLOCK_V: '8'
+        SGLANG_OPT_KDA_CONV_COMMIT_MAX_BATCH: '5'
+        SGLANG_OPT_KDA_FUSE_CONV_COMMIT: '1'
+        SGLANG_OPT_KPOOL_VERIFY_LN_SM103: '1'
+        SGLANG_OPT_NEXTN_BF16_MOE_TP4: '1'
+        SGLANG_OPT_NEXTN_DRAFT_AR_FUSION: '1'
+        SGLANG_OPT_NEXTN_DRAFT_AR_FUSION_EXTEND: '1'
+        SGLANG_OPT_NEXTN_DRAFT_ATTN_FRONT: '1'
+        SGLANG_OPT_NEXTN_DRAFT_FRONT_MMA: '2'
+        SGLANG_OPT_NEXTN_TP4_BATCH: '1'
+        SGLANG_OPT_NEXTN_TP4_M1_SCHEDULE: '1'
+        SGLANG_OPT_PD_DECODE_OPEN_STEPS: '128'
+        SGLANG_OPT_PD_DECODE_SOFT_LIMIT: '2'
+        SGLANG_OPT_PD_DECODE_WAIT_STEPS: '96'
+        SGLANG_OPT_SPEC_CHAIN_TOPP_FINISH: '1'
+        SGLANG_OPT_SPEC_CHAIN_TOPP_MAX_BATCH: '5'
+        SGLANG_OPT_SPEC_DRAFT_DECODE_GROUPED_COPY: '1'
+        SGLANG_OPT_SPEC_LAZY_KV_LENS_UPLOAD: '1'
+        SGLANG_OPT_SPEC_PACKED_READBACK: '1'
+        SGLANG_OPT_SPEC_PD_WIDE_STAGE: '1'
+        SGLANG_OPT_SPEC_STEP_GRAPH_FUSED_PRELUDE: '1'
+        SGLANG_OPT_SPEC_STEP_GRAPH_PRELUDE_FOLD: '1'
+        SGLANG_OPT_SPEC_STEP_GRAPH_PRELUDE_TRACK_SLOT_GATHER: '1'
+        SGLANG_OPT_SPEC_STEP_GRAPH_PUBLISH_IN_GRAPH: '1'
+        SGLANG_OPT_SPEC_STEP_GRAPH_RING_COMMIT_ONE_LAUNCH: '1'
+        SGLANG_OPT_SPEC_STEP_GRAPH_RING_PUBLISH: '1'
+        SGLANG_OPT_SPEC_STREAM_ORDERED_SEQ_LENS: '1'
+        SGLANG_OPT_TP4_DRAFT_L2_MIB: '56'
+        SGLANG_OPT_TP4_DRAFT_PACK_WARPS: '4'
+        SGLANG_OPT_TP4_DRAFT_TOP1: '8'
+        SGLANG_SERVING_WARMUP_MAX_BS: '8'
+        SGLANG_SERVING_WARMUP_SAMPLING: '{"temperature":1,"top_p":0.95}'
+      args:
+        cuda-graph-max-bs-decode: 12
+        enable-nvidia-megakernel: true
+        freeze-gc-after-init: true
+        mamba-ssm-dtype: float32
+        max-running-requests: 12
+        page-size: 256
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 720GB
+
 override_1p4d_tp4_c64:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c64
   roles:
