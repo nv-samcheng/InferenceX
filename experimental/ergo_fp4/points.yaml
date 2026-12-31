@@ -26,3 +26,70 @@ tp4c40:
   template: tp4c36
   args:
     prefill-decode-interval: 24
+tp8c13:
+  template: tp8c14
+  args:
+    max-running-requests: 2
+    cuda-graph-max-bs-decode: 13
+    disable-attn-tp-gather: true
+tp8c14mem:
+  template: tp8c1
+  args:
+    mem-fraction-static: 0.90
+tp8c21:
+  template: tp8c14
+  args:
+    max-running-requests: 4
+    cuda-graph-max-bs-decode: 21
+    disable-attn-tp-gather: true
+  env:
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+tp8c44:
+  template: tp8c36
+  args:
+    max-running-requests: 12
+tp4c24:
+  template: tp4c36
+  args:
+    max-running-requests: 5
+tp4c48:
+  template: tp4c36
+  args:
+    prefill-decode-interval: 24
+tp8c15:
+  template: tp8c14
+  args:
+    max-running-requests: 2
+    cuda-graph-max-bs-decode: 15
+    disable-attn-tp-gather: true
+    prefill-decode-interval-min-bs: 1
+tp8c24three:
+  template: tp8c14
+  args:
+    max-running-requests: 3
+    cuda-graph-max-bs-decode: 24
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 48
+  env:
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+tp8c50:
+  template: tp8c36
+  args:
+    max-running-requests: 10
+    prefill-decode-interval: 48
+tp4c52:
+  template: tp4c36
+  args:
+    max-running-requests: 22
+    prefill-decode-interval: 20
+tp4c10:
+  template: tp4c1
+tp4c48blk:
+  template: tp4c36
+  args:
+    prefill-decode-interval: 24
+    speculative-dspark-block-size: 8
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'

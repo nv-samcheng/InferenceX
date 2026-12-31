@@ -8,7 +8,7 @@ the packing host.
 ```bash
 set -eo pipefail
 export SRC=$PWD
-git clone --depth=1 --no-checkout --single-branch --branch ergo-fp4-gb300 https://github.com/nv-samcheng/InferenceX.git
+git clone --depth=1 --no-checkout --single-branch --branch ergo-fp4-gb300-20 https://github.com/nv-samcheng/InferenceX.git
 git -C InferenceX fetch --depth=1 origin "$IX_SHA"
 git -C InferenceX checkout --detach "$IX_SHA"
 test "$(git -C InferenceX rev-parse HEAD)" = "$IX_SHA"
@@ -19,7 +19,7 @@ check_env_vars IX_SHA SRC IX RECIPE
 for repo in sglang sgl-nvidia-mega; do
     sha=$(python3.11 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
         "$RECIPE/server_pins.json" "$repo")
-    git clone --depth=1 --no-checkout --single-branch --branch ergo-fp4-gb300 "https://github.com/nv-samcheng/$repo.git"
+    git clone --depth=1 --no-checkout --single-branch --branch ergo-fp4-gb300-20 "https://github.com/nv-samcheng/$repo.git"
     git -C "$repo" fetch --depth=1 origin "$sha"
     git -C "$repo" checkout --detach "$sha"
     test "$(git -C "$repo" rev-parse HEAD)" = "$sha"

@@ -21,11 +21,15 @@ ARGS = {
     "cuda-graph-max-bs-decode",
     "disable-attn-tp-gather",
     "max-running-requests",
+    "mem-fraction-static",
     "prefill-decode-interval",
+    "prefill-decode-interval-min-bs",
+    "speculative-dspark-block-size",
 }
 ENV = {
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
     "SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR",
+    "SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS",
 }
 
 

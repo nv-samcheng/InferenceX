@@ -81,14 +81,22 @@ def matches(measured: Rates, target: Rates) -> bool:
     )
 
 
-def compare(paths: list[Path]) -> dict[str, Any]:
+def thresholds(target: Rates, uplift_percent: int) -> Rates:
+    if uplift_percent not in (0, 20, 30):
+        raise ValueError("expected an uplift percentage of 0, 20 or 30")
+    factor = Decimal(100 + uplift_percent) / 100
+    return Rates(*(value * factor for value in target))
+
+
+def compare(paths: list[Path], uplift_percent: int = 0) -> dict[str, Any]:
+    required = {c: thresholds(target, uplift_percent) for c, (_, target) in TARGETS.items()}
     runs = []
     covered: set[int] = set()
     for path in paths:
         payload = path.read_bytes()
         result = json.loads(payload, parse_float=Decimal)
         measured = rates(result)
-        hits = [c for c, (_, target) in TARGETS.items() if matches(measured, target)]
+        hits = [c for c, threshold in required.items() if matches(measured, threshold)]
         covered.update(hits)
         runs.append(
             {
@@ -101,6 +109,8 @@ def compare(paths: list[Path]) -> dict[str, Any]:
         )
     return {
         "scope": "Numerical comparison only. Verify full AgentX protocol, builds and quality separately.",
+        "uplift_percent": uplift_percent,
+        "required_rates": {c: threshold._asdict() for c, threshold in required.items()},
         "mi355x": {
             c: {"row_id": row, "rates": target._asdict()} for c, (row, target) in TARGETS.items()
         },
@@ -115,9 +125,16 @@ def main() -> None:
     parser.add_argument(
         "--require-all", action="store_true", help="exit 1 if a target is uncovered"
     )
+    parser.add_argument(
+        "--uplift-percent",
+        type=int,
+        default=0,
+        choices=(0, 20, 30),
+        help="increase all three MI355X thresholds by this percentage (default 0)",
+    )
     args = parser.parse_args()
     try:
-        report = compare(args.scores)
+        report = compare(args.scores, args.uplift_percent)
     except (OSError, KeyError, ValueError, TypeError, ArithmeticError) as exc:
         parser.error(str(exc))
     print(json.dumps(report, default=str, allow_nan=False, indent=2))

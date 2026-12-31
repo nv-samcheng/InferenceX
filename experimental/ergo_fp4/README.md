@@ -17,8 +17,24 @@ The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution
 | `tp8c24capboth` | 8 | 24 | 6 | 7 | 4.07 |
 | `tp8c40` | 8 | 40 | 36 | 7 | 4.07 |
 | `tp4c40` | 4 | 40 | 24 | 6 | 3.96 |
+| `tp8c13` | 8 | 13 | 2 | 7 | 4.07 |
+| `tp8c14mem` | 8 | 14 | 1 | 7 | 4.07 |
+| `tp8c15` | 8 | 15 | 2 | 7 | 4.07 |
+| `tp8c21` | 8 | 21 | 4 | 7 | 4.07 |
+| `tp8c24three` | 8 | 24 | 3 | 7 | 4.07 |
+| `tp8c44` | 8 | 44 | 12 | 7 | 4.07 |
+| `tp8c50` | 8 | 50 | 10 | 7 | 4.07 |
+| `tp4c24` | 4 | 24 | 5 | 6 | 3.96 |
+| `tp4c48` | 4 | 48 | 24 | 6 | 3.96 |
+| `tp4c52` | 4 | 52 | 22 | 6 | 3.96 |
+| `tp4c10` | 4 | 10 | 1 | 7 | 4.07 |
+| `tp4c48blk` | 4 | 48 | 24 | 8 | 4.28 |
 
-`tp8c24capoff` and `tp8c24capboth` form a matched pair. On `tp8c24capboth`, the token-major router GEMV uses BF16 inputs and FP32 reduction. For eligible TP8 launches with one to eight rows, a single kernel combines sigmoid top-8 routing with the existing FP8 activation quantization for FP4 experts. Other shapes use the standard gate path. The server limits active requests independently of AgentX concurrency. A lower limit can improve full-response interactivity while increasing queueing and time to first token. Report time to first token and end-to-end latency alongside throughput and interactivity.
+The `tp4c48blk` candidate tests a longer DSpark block with a matching golden curve. It increases the logits gather capacity to 216 columns for 24 active sequences with nine target positions each. Verify the native acceptance gate independently for each block length.
+
+These configurations test whether keeping fewer requests active during decode can protect P90 interactivity as more clients issue requests. The `tp8c14mem` override allocates a larger fraction of memory to the static pool. At `tp8c15`, prefill deferral can begin with one decoding request. The higher-concurrency TP4 configurations use shorter prefill intervals to give waiting prompts more frequent opportunities to run. Review P90 time to first token and request drain alongside interactivity. A point in this table is a candidate until its own timed and native runs pass validation.
+
+`tp8c24capoff` and `tp8c24capboth` form a matched pair. On `tp8c24capboth`, `tp8c21` and `tp8c24three`, the token-major router GEMV uses BF16 inputs and FP32 reduction. For eligible TP8 launches with one to eight rows, a single kernel combines sigmoid top-8 routing with the existing FP8 activation quantization for FP4 experts. Other shapes use the standard gate path. The server limits active requests independently of AgentX concurrency. A lower limit can improve full-response interactivity while increasing queueing and time to first token. Report time to first token and end-to-end latency alongside throughput and interactivity.
 
 ## Prepare the build inputs
 
