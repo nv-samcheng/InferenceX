@@ -1,38 +1,80 @@
 # Rebuild the Amazon Ergo server
 
-Use the three full commit IDs reported with the run. In a new empty directory, set
-`IX_SHA` to the InferenceX revision. The lock file in that revision pins the two
-server repositories. The example uses HTTPS for read-only access and Python 3.11 on
-the packing host.
+Start in an empty directory on the packing host with Bash, Git, Python 3.11 and PyYAML.
+Set `IX_SHA` to the **full InferenceX commit ID** reported for the run. Use the exact
+revisions for SGLang and sgl-nvidia-mega from that checkout's [server pins](server_pins.json).
+Compare them with the two reported server commit IDs. Keep all build outputs outside the checkouts.
+The commands below fetch the specified commits even when the branch heads have moved.
+
+## Optimized release
 
 ```bash
 set -eo pipefail
-export SRC=$PWD
-git clone --depth=1 --no-checkout --single-branch --branch ergo-fp4-gb300-20-v3 https://github.com/nv-samcheng/InferenceX.git
-git -C InferenceX fetch --depth=1 origin "$IX_SHA"
-git -C InferenceX checkout --detach "$IX_SHA"
-test "$(git -C InferenceX rev-parse HEAD)" = "$IX_SHA"
+umask 077
+export SRC="$PWD"
+[[ $IX_SHA =~ ^[0-9a-f]{40}$ ]]
+export IX_SHA
+branch=ergo-fp4-gb300-36h
+git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
+    https://github.com/nv-samcheng/InferenceX.git InferenceX
 export IX="$SRC/InferenceX"
+git -C "$IX" fetch --depth=1 origin "$IX_SHA"
+git -C "$IX" checkout --detach "$IX_SHA"
+test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
 export RECIPE="$IX/experimental/ergo_fp4"
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars IX_SHA SRC IX RECIPE
 for repo in sglang sgl-nvidia-mega; do
-    sha=$(python3.11 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
+    sha=$(python3.11 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
         "$RECIPE/server_pins.json" "$repo")
-    git clone --depth=1 --no-checkout --single-branch --branch ergo-fp4-gb300-20-v3 "https://github.com/nv-samcheng/$repo.git"
-    git -C "$repo" fetch --depth=1 origin "$sha"
-    git -C "$repo" checkout --detach "$sha"
-    test "$(git -C "$repo" rev-parse HEAD)" = "$sha"
+    [[ $sha =~ ^[0-9a-f]{40}$ ]]
+    git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
+        "https://github.com/nv-samcheng/$repo.git" "$SRC/$repo"
+    git -C "$SRC/$repo" fetch --depth=1 origin "$sha"
+    git -C "$SRC/$repo" checkout --detach "$sha"
+    test "$(git -C "$SRC/$repo" rev-parse HEAD)" = "$sha"
 done
 export BUNDLE="$SRC/artifacts/server-source"
-python3.11 "$RECIPE/pack_server.py" "$SRC/sglang" "$SRC/sgl-nvidia-mega" "$BUNDLE"
+python3.11 -B "$RECIPE/pack_server.py" "$SRC/sglang" "$SRC/sgl-nvidia-mega" "$BUNDLE"
 cat "$BUNDLE/manifest.json"
 ```
 
-Use the resulting directory in [release preparation](README.md).
-Each archive contains only the tracked packaging inputs from its commit.
-The server manifest records the Git revisions and archive SHA-256 values.
-Keep the release checksum file with the command and job records.
+## Unmodified baseline
+
+Keep the same InferenceX revision, client dependencies, data and hardware platform.
+Use separate clean upstream checkouts at the [stock pins](baseline_pins.json). Each
+point ending in `baseline` uses these sources and its own SRT settings. Check the
+resolved arguments before attributing a difference to any single code change.
+
+```bash
+set -eo pipefail
+umask 077
+source "$IX/inferencex-e2e/benchmarks/check_env.sh"
+check_env_vars IX_SHA SRC IX RECIPE
+test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
+mkdir "$SRC/baseline"
+for repo in sglang sgl-nvidia-mega; do
+    sha=$(python3.11 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
+        "$RECIPE/baseline_pins.json" "$repo")
+    [[ $sha =~ ^[0-9a-f]{40}$ ]]
+    stock="$SRC/baseline/$repo"
+    git init -q "$stock"
+    git -C "$stock" remote add origin "https://github.com/sgl-project/$repo.git"
+    git -C "$stock" fetch --depth=1 origin "$sha"
+    git -C "$stock" checkout --detach "$sha"
+    test "$(git -C "$stock" rev-parse HEAD)" = "$sha"
+done
+export BASELINE_BUNDLE="$SRC/artifacts/baseline-source"
+python3.11 -B "$RECIPE/pack_server.py" "$SRC/baseline/sglang" \
+    "$SRC/baseline/sgl-nvidia-mega" "$BASELINE_BUNDLE" --baseline
+cat "$BASELINE_BUNDLE/manifest.json"
+```
+
+Use `$BUNDLE` for optimized points and `$BASELINE_BUNDLE` for stock points in
+[release preparation](README.md). Each source bundle contains the tracked packaging
+inputs and a manifest with all three Git revisions and both archive SHA-256 values.
+Keep this manifest with the [job records](RUN_ON_SLURM.md).
+
 
 ## Per-host build
 

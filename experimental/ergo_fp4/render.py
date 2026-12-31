@@ -16,8 +16,9 @@ from infx.srt_slurm.synthetic_acceptance import SGLANG_VARIABLES, build_override
 from infx.srt_slurm.variants import deep_merge
 
 MASTER_KEY = "ergo-fp4-gb300-sglang-agentic-dspark"
-POINT = re.compile(r"tp(4|8)c([1-9][0-9]*)[a-z]*")
+POINT = re.compile(r"tp(4|8)c(1|4|8|16|32|64)[a-z]*")
 ARGS = {
+    "chunked-prefill-size",
     "cuda-graph-backend-prefill",
     "cuda-graph-max-bs-decode",
     "cuda-graph-max-bs-prefill",
@@ -27,15 +28,18 @@ ARGS = {
     "mem-fraction-static",
     "prefill-decode-interval",
     "prefill-decode-interval-min-bs",
+    "schedule-policy",
     "speculative-dspark-block-size",
 }
 ENV = {
     "SGLANG_ERGO_SP_REPLICATED_SHARED",
+    "SGLANG_HICACHE_SWA_HOST_RATIO",
     "SGLANG_OPT_BQV_VERIFY",
     "SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS",
+    "SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS",
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
     "SGLANG_OPT_ERGO_PE_PRUNE_FC2",
-    "SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS",
+    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP",
     "SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV",
     "SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR",
     "SGLANG_OPT_ERGO_TOP_P_SM103_PLAN",

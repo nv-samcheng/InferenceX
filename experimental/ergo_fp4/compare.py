@@ -35,6 +35,17 @@ TARGETS = {
 }
 
 
+TTFT_SECONDS = {
+    1: Decimal("0.56923"),
+    4: Decimal("0.34544"),
+    8: Decimal("0.49921"),
+    16: Decimal("1.31234"),
+    32: Decimal("1.20324"),
+    64: Decimal("1.66771"),
+}
+LEVELS = {1: 0, 2: 30, 3: 50}
+
+
 def positive(value: object) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
         raise ValueError("expected a JSON number")
@@ -59,6 +70,10 @@ def rates(result: dict[str, Any]) -> Rates:
     for key in ("conc", "num_gpus", "num_requests_successful"):
         if type(result[key]) is not int or result[key] <= 0:
             raise ValueError(f"expected a positive integer for {key}")
+    if result["is_multinode"] or result["disagg"]:
+        counts = [result["num_prefill_gpu"], result["num_decode_gpu"]]
+        if any(type(n) is not int or n < 0 for n in counts) or sum(counts) != result["num_gpus"]:
+            raise ValueError("GPU count disagrees with prefill and decode roles")
     metrics = result["request_metrics"]
     itl = positive(metrics["latency"]["full_response_itl"]["p90"])
     # Mirror the dashboard's JS Number reciprocal of serialized full-response ITL.
@@ -66,6 +81,13 @@ def rates(result: dict[str, Any]) -> Rates:
     if not (0 < seconds < math.inf and math.isfinite(1 / seconds)):
         raise ValueError("invalid full-response ITL")
     per_gpu = metrics["throughput"]["per_gpu"]
+    for kind in ("total", "output"):
+        total = positive(metrics["throughput"][kind]["tokens_per_second"])
+        per_device = positive(per_gpu[f"{kind}_tput_tps"])
+        # Both official fields are rounded independently to five decimals.
+        gpus = result["num_gpus"]
+        if abs(total - per_device * gpus) > Decimal("0.000005") * (1 + gpus):
+            raise ValueError(f"{kind} throughput disagrees with GPU count")
     return Rates(
         Decimal(str(1 / seconds)),
         positive(per_gpu["total_tput_tps"]),
@@ -73,49 +95,131 @@ def rates(result: dict[str, Any]) -> Rates:
     )
 
 
-def matches(measured: Rates, target: Rates) -> bool:
-    return (
-        measured.p90_intvty >= target.p90_intvty
-        and measured.tput_per_gpu > target.tput_per_gpu
-        and measured.output_tput_per_gpu > target.output_tput_per_gpu
-    )
-
-
 def thresholds(target: Rates, uplift_percent: int) -> Rates:
-    if uplift_percent not in (0, 20, 30):
-        raise ValueError("expected an uplift percentage of 0, 20 or 30")
+    if uplift_percent not in LEVELS.values():
+        raise ValueError("expected an uplift percentage of 0, 30 or 50")
     factor = Decimal(100 + uplift_percent) / 100
     return Rates(*(value * factor for value in target))
 
 
-def compare(paths: list[Path], uplift_percent: int = 0) -> dict[str, Any]:
-    required = {c: thresholds(target, uplift_percent) for c, (_, target) in TARGETS.items()}
+def requirement(conc: int, level: int) -> dict[str, Any]:
+    target = thresholds(TARGETS[conc][1], LEVELS[level])
+    limit = TTFT_SECONDS[conc]
+    return {
+        "rates": target._asdict(),
+        "throughput_operator": ">" if level == 1 else ">=",
+        "ttft_strictly_below_s": limit if level == 1 else min(Decimal(1), limit),
+    }
+
+
+def checks(conc: int, measured: Rates, ttft: Decimal, level: int) -> dict[str, bool]:
+    goal = requirement(conc, level)
+    passed = {"p90_ttft_s": ttft < goal["ttft_strictly_below_s"]}
+    for name, actual in measured._asdict().items():
+        minimum = goal["rates"][name]
+        strict = level == 1 and name != "p90_intvty"
+        passed[name] = actual > minimum if strict else actual >= minimum
+    return passed
+
+
+def load_score(path: Path) -> dict[str, Any]:
+    payload = path.read_bytes()
+    result = json.loads(payload, parse_float=Decimal)
+    measured = rates(result)
+    if result["conc"] not in TARGETS:
+        raise ValueError(f"{path} has no MI355X target at concurrency {result['conc']}")
+    latency = result["request_metrics"]["latency"]
+    return {
+        "score_sha256": hashlib.sha256(payload).hexdigest(),
+        "conc": result["conc"],
+        "num_gpus": result["num_gpus"],
+        "parallelism": {
+            k: v
+            for k, v in result.items()
+            if k
+            in (
+                "tp",
+                "ep",
+                "pp",
+                "dp_attention",
+                "is_multinode",
+                "disagg",
+                "num_prefill_gpu",
+                "num_decode_gpu",
+                "dcp_size",
+                "pcp_size",
+            )
+            or k.startswith(("prefill_", "decode_"))
+        },
+        "num_requests_successful": result["num_requests_successful"],
+        "p90_full_response_itl_s": latency["full_response_itl"]["p90"],
+        "p90_ttft_s": positive(latency["ttft"]["p90"]),
+        "rates": measured._asdict(),
+    }
+
+
+def improvements(run: dict[str, Any], reference: dict[str, Any]) -> dict[str, Decimal]:
+    return {
+        **{key: 100 * (value / reference["rates"][key] - 1) for key, value in run["rates"].items()},
+        "ttft_reduction": 100 * (1 - run["p90_ttft_s"] / reference["p90_ttft_s"]),
+    }
+
+
+def compare(
+    paths: list[Path], uplift_percent: int = 0, *, baselines: list[Path] | None = None
+) -> dict[str, Any]:
+    if uplift_percent not in LEVELS.values():
+        raise ValueError("expected an uplift percentage of 0, 30 or 50")
+    chosen = next(level for level, percent in LEVELS.items() if percent == uplift_percent)
+    references = {
+        c: {"row_id": row, "rates": target._asdict(), "p90_ttft_s": TTFT_SECONDS[c]}
+        for c, (row, target) in TARGETS.items()
+    }
+    stock = {}
+    for path in baselines or []:
+        control = load_score(path)
+        c = control["conc"]
+        if c in stock:
+            raise ValueError(f"multiple baseline scores at concurrency {c}")
+        stock[c] = control
+
     runs = []
-    covered: set[int] = set()
+    covered: dict[int, set[int]] = {level: set() for level in LEVELS}
     for path in paths:
-        payload = path.read_bytes()
-        result = json.loads(payload, parse_float=Decimal)
-        measured = rates(result)
-        hits = [c for c, threshold in required.items() if matches(measured, threshold)]
-        covered.update(hits)
-        runs.append(
-            {
-                "score_sha256": hashlib.sha256(payload).hexdigest(),
-                "conc": result["conc"],
-                "num_gpus": result["num_gpus"],
-                "rates": measured._asdict(),
-                "matched_mi355x_concurrency": hits,
-            }
-        )
+        run = load_score(path)
+        c = run["conc"]
+        run["vs_mi355x_pct"] = improvements(run, references[c])
+        if stock:
+            if c not in stock:
+                raise ValueError(f"missing baseline at concurrency {c}")
+            run["vs_baseline_pct"] = improvements(run, stock[c])
+        run["checks"] = {}
+        run["matched_levels"] = []
+        for level in LEVELS:
+            passed = checks(c, Rates(**run["rates"]), run["p90_ttft_s"], level)
+            run["checks"][level] = passed
+            if all(passed.values()):
+                run["matched_levels"].append(level)
+                covered[level].add(c)
+        run["matched_mi355x_concurrency"] = [c] if chosen in run["matched_levels"] else []
+        runs.append(run)
     return {
         "scope": "Numerical comparison only. Verify full AgentX protocol, builds and quality separately.",
         "uplift_percent": uplift_percent,
-        "required_rates": {c: threshold._asdict() for c, threshold in required.items()},
-        "mi355x": {
-            c: {"row_id": row, "rates": target._asdict()} for c, (row, target) in TARGETS.items()
-        },
+        "mi355x": references,
+        "sglang_baseline": stock,
         "gb300": runs,
-        "uncovered": sorted(TARGETS.keys() - covered),
+        "levels": {
+            level: {
+                "uplift_percent": percent,
+                "requirements": {c: requirement(c, level) for c in TARGETS},
+                "coverage": f"{len(covered[level])}/{len(TARGETS)}",
+                "covered": sorted(covered[level]),
+                "uncovered": sorted(TARGETS.keys() - covered[level]),
+            }
+            for level, percent in LEVELS.items()
+        },
+        "uncovered": sorted(TARGETS.keys() - covered[chosen]),
     }
 
 
@@ -123,18 +227,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Compare official Ergo FP4 AgentX aggregates.")
     parser.add_argument("scores", nargs="+", type=Path, help="InferenceX *_concN.json score files")
     parser.add_argument(
+        "--baseline", action="append", type=Path, help="repeat once per concurrency"
+    )
+    parser.add_argument(
         "--require-all", action="store_true", help="exit 1 if a target is uncovered"
     )
     parser.add_argument(
         "--uplift-percent",
         type=int,
         default=0,
-        choices=(0, 20, 30),
-        help="increase all three MI355X thresholds by this percentage (default 0)",
+        choices=tuple(LEVELS.values()),
+        help="select the level for --require-all and uncovered (default 0)",
     )
     args = parser.parse_args()
     try:
-        report = compare(args.scores, args.uplift_percent)
+        report = compare(args.scores, args.uplift_percent, baselines=args.baseline)
     except (OSError, KeyError, ValueError, TypeError, ArithmeticError) as exc:
         parser.error(str(exc))
     print(json.dumps(report, default=str, allow_nan=False, indent=2))

@@ -1,358 +1,420 @@
-tp8c4:
+tp8c1baseline:
   template: tp8c1
-tp8c8:
-  template: tp8c1
-tp8c11cap:
-  template: tp8c14
+tp4c1meg:
+  template: tp4c36
   args:
     max-running-requests: 3
-    cuda-graph-max-bs-decode: 11
+    cuda-graph-max-bs-decode: 3
     disable-attn-tp-gather: true
-tp8c24capoff:
-  args:
-    max-running-requests: 6
-  env: {}
-  template: tp8c24
-tp8c24capboth:
-  args:
-    max-running-requests: 6
-  env:
-    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
-    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
-  template: tp8c24
-tp8c40:
-  template: tp8c36
-tp4c40:
-  template: tp4c36
-  args:
-    prefill-decode-interval: 24
-tp8c13:
-  template: tp8c14
-  args:
-    max-running-requests: 2
-    cuda-graph-max-bs-decode: 13
-    disable-attn-tp-gather: true
-tp8c14mem:
+    prefill-decode-interval: 1
+    prefill-decode-interval-min-bs: 2
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    speculative-dspark-block-size: 7
+tp8c1off:
   template: tp8c1
-  args:
-    mem-fraction-static: 0.90
-tp8c21:
+tp8c1proj:
+  template: tp8c1
+  env:
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+tp8c1prune:
+  template: tp8c1
+  env:
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+tp8c1stk:
+  template: tp8c1
+  env:
+    SGLANG_OPT_ERGO_TOP_P_SM103_PLAN: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+tp8c1stkgrouptwo:
+  template: tp8c1
+  env:
+    SGLANG_OPT_ERGO_TOP_P_SM103_PLAN: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP: '2'
+tp8c4baseline:
   template: tp8c14
+tp4c4fast:
+  template: tp4c36
   args:
     max-running-requests: 4
-    cuda-graph-max-bs-decode: 21
+    cuda-graph-max-bs-decode: 4
     disable-attn-tp-gather: true
-  env:
-    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
-    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
-tp8c44:
-  template: tp8c36
-  args:
-    max-running-requests: 12
-tp4c24:
-  template: tp4c36
-  args:
-    max-running-requests: 5
-tp4c48:
-  template: tp4c36
-  args:
-    prefill-decode-interval: 24
-tp8c15:
-  template: tp8c14
-  args:
-    max-running-requests: 2
-    cuda-graph-max-bs-decode: 15
-    disable-attn-tp-gather: true
-    prefill-decode-interval-min-bs: 1
-tp8c24three:
-  template: tp8c14
-  args:
-    max-running-requests: 3
-    cuda-graph-max-bs-decode: 24
-    disable-attn-tp-gather: true
-    prefill-decode-interval: 48
-  env:
-    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
-    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
-tp8c50:
-  template: tp8c36
-  args:
-    max-running-requests: 10
-    prefill-decode-interval: 48
-tp4c52:
-  template: tp4c36
-  args:
-    max-running-requests: 22
-    prefill-decode-interval: 20
-tp4c10:
-  template: tp4c1
-tp4c48blk:
-  template: tp4c36
-  args:
-    prefill-decode-interval: 24
-    speculative-dspark-block-size: 8
-  env:
-    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'
-tp8c21blk:
-  template: tp8c14
-  args:
-    max-running-requests: 4
-    cuda-graph-max-bs-decode: 21
-    disable-attn-tp-gather: true
-    speculative-dspark-block-size: 8
-  env:
-    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
-    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
-tp8c24iv:
-  template: tp8c14
-  args:
-    max-running-requests: 2
-    cuda-graph-max-bs-decode: 24
-    disable-attn-tp-gather: true
-    prefill-decode-interval: 192
-    prefill-decode-interval-min-bs: 1
-tp8c24ivblk:
-  template: tp8c14
-  args:
-    max-running-requests: 2
-    cuda-graph-max-bs-decode: 24
-    disable-attn-tp-gather: true
-    prefill-decode-interval: 192
-    prefill-decode-interval-min-bs: 1
-    speculative-dspark-block-size: 8
-tp8c32iv:
-  template: tp8c14
-  args:
-    max-running-requests: 4
-    cuda-graph-max-bs-decode: 32
-    disable-attn-tp-gather: true
-    prefill-decode-interval: 128
+    prefill-decode-interval: 1
     prefill-decode-interval-min-bs: 2
-  env:
-    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
-    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
-tp8c32ivblk:
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+tp8c4eager:
   template: tp8c14
   args:
     max-running-requests: 4
-    cuda-graph-max-bs-decode: 32
+    cuda-graph-max-bs-decode: 4
     disable-attn-tp-gather: true
-    prefill-decode-interval: 128
-    prefill-decode-interval-min-bs: 2
-    speculative-dspark-block-size: 8
+    prefill-decode-interval: 1
+tp8c4fastshort:
+  template: tp8c14
+  args:
+    max-running-requests: 4
+    cuda-graph-max-bs-decode: 4
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+tp8c4gateshort:
+  template: tp8c14
+  args:
+    max-running-requests: 4
+    cuda-graph-max-bs-decode: 4
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
   env:
     SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
     SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
-tp8c44blk:
-  template: tp8c36
+tp8c4sixshort:
+  template: tp8c14
   args:
-    max-running-requests: 12
-    speculative-dspark-block-size: 8
+    max-running-requests: 4
+    cuda-graph-max-bs-decode: 4
     disable-attn-tp-gather: true
-tp8c44blkcappg:
-  template: tp8c36
-  args:
-    max-running-requests: 16
-    prefill-decode-interval: 56
-    speculative-dspark-block-size: 8
-    disable-attn-tp-gather: true
-    disable-prefill-cuda-graph: false
-    cuda-graph-backend-prefill: breakable
-    cuda-graph-max-bs-prefill: 2560
-tp8c50blkiv:
-  template: tp8c36
-  args:
-    max-running-requests: 16
-    prefill-decode-interval: 48
-    prefill-decode-interval-min-bs: 8
-    speculative-dspark-block-size: 8
-    disable-attn-tp-gather: true
-tp8c50pgfuse:
-  template: tp8c36
-  args:
-    max-running-requests: 16
-    prefill-decode-interval: 48
-    prefill-decode-interval-min-bs: 8
-    speculative-dspark-block-size: 8
-    disable-attn-tp-gather: true
-    disable-prefill-cuda-graph: false
-    cuda-graph-backend-prefill: breakable
-    cuda-graph-max-bs-prefill: 2560
-  env:
-    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
-    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
-tp8c50blkcappg:
-  template: tp8c36
-  args:
-    max-running-requests: 16
-    prefill-decode-interval: 64
-    speculative-dspark-block-size: 8
-    disable-attn-tp-gather: true
-    disable-prefill-cuda-graph: false
-    cuda-graph-backend-prefill: breakable
-    cuda-graph-max-bs-prefill: 2560
-tp8c56:
-  template: tp8c36
-  args:
-    max-running-requests: 16
-    prefill-decode-interval: 64
-tp8c56blk:
-  template: tp8c36
-  args:
-    max-running-requests: 16
-    prefill-decode-interval: 64
-    speculative-dspark-block-size: 8
-    disable-attn-tp-gather: true
-tp4c32six:
-  template: tp4c36
-  args:
-    max-running-requests: 6
-    prefill-decode-interval: 96
-tp4c32iv:
-  template: tp4c36
-  args:
-    max-running-requests: 7
-    prefill-decode-interval: 128
-tp4c48pg:
-  template: tp4c36
-  args:
-    prefill-decode-interval: 24
+    prefill-decode-interval: 1
     disable-prefill-cuda-graph: false
     cuda-graph-backend-prefill: breakable
     cuda-graph-max-bs-prefill: 2047
-tp4c50pgfuse:
-  template: tp4c36
+    speculative-dspark-block-size: 6
+tp8c8baseline:
+  template: tp8c14
+tp8c8alignedshort:
+  template: tp8c14
   args:
-    prefill-decode-interval: 24
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: false
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+tp8c8blockshort:
+  template: tp8c14
+  args:
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    speculative-dspark-block-size: 8
+tp8c8capshort:
+  template: tp8c14
+  args:
+    max-running-requests: 4
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+tp8c8fastshort:
+  template: tp8c14
+  args:
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+tp8c8gateshort:
+  template: tp8c14
+  args:
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
     disable-prefill-cuda-graph: false
     cuda-graph-backend-prefill: breakable
     cuda-graph-max-bs-prefill: 2047
   env:
-    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
-tp4c52pg:
-  template: tp4c36
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+tp8c8paceshort:
+  template: tp8c14
   args:
-    max-running-requests: 22
-    prefill-decode-interval: 20
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 24
     disable-prefill-cuda-graph: false
     cuda-graph-backend-prefill: breakable
     cuda-graph-max-bs-prefill: 2047
-tp4c56pgfuse:
-  template: tp4c36
+tp8c8plain:
+  template: tp8c14
   args:
-    max-running-requests: 28
-    cuda-graph-max-bs-decode: 28
-    prefill-decode-interval: 32
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+tp8c8sixshort:
+  template: tp8c14
+  args:
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    speculative-dspark-block-size: 6
+tp8c8stackshort:
+  template: tp8c14
+  args:
+    max-running-requests: 8
+    cuda-graph-max-bs-decode: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_TOP_P_SM103_PLAN: '1'
+    SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+tp8c16baseline:
+  template: tp8c24
+tp8c16pgivshort:
+  template: tp8c24
+  args:
+    max-running-requests: 16
+    cuda-graph-max-bs-decode: 16
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 48
     prefill-decode-interval-min-bs: 4
     disable-prefill-cuda-graph: false
     cuda-graph-backend-prefill: breakable
     cuda-graph-max-bs-prefill: 2047
   env:
-    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '196'
-    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
-tp4c64:
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+tp8c16pgshort:
+  template: tp8c24
+  args:
+    max-running-requests: 16
+    cuda-graph-max-bs-decode: 16
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 24
+    prefill-decode-interval-min-bs: 4
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+tp8c32baseline:
+  template: tp8c36
+tp4c32openplain:
   template: tp4c36
   args:
     max-running-requests: 32
     cuda-graph-max-bs-decode: 32
-    prefill-decode-interval: 48
-    prefill-decode-interval-min-bs: 8
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 8
+    prefill-decode-interval-min-bs: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    schedule-policy: shortest-prefill-first
   env:
     SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '224'
-tp4c64pg:
-  template: tp4c36
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+tp8c32holdplainshort:
+  template: tp8c36
   args:
     max-running-requests: 32
     cuda-graph-max-bs-decode: 32
-    prefill-decode-interval: 48
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 16
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+tp8c32holdspfplainshort:
+  template: tp8c36
+  args:
+    max-running-requests: 32
+    cuda-graph-max-bs-decode: 32
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 16
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    schedule-policy: shortest-prefill-first
+  env:
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+tp8c32paceplainshort:
+  template: tp8c36
+  args:
+    max-running-requests: 32
+    cuda-graph-max-bs-decode: 32
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 24
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+tp8c32pacespfplainshort:
+  template: tp8c36
+  args:
+    max-running-requests: 32
+    cuda-graph-max-bs-decode: 32
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 24
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    schedule-policy: shortest-prefill-first
+  env:
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+tp8c32spfplainshort:
+  template: tp8c36
+  args:
+    max-running-requests: 32
+    cuda-graph-max-bs-decode: 32
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 8
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    schedule-policy: shortest-prefill-first
+  env:
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+tp8c32stackplainshort:
+  template: tp8c36
+  args:
+    max-running-requests: 32
+    cuda-graph-max-bs-decode: 32
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 8
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+tp4c64baseline:
+  template: tp4c56
+tp4c64spf:
+  template: tp4c56
+  args:
+    max-running-requests: 64
+    cuda-graph-max-bs-decode: 64
+    prefill-decode-interval: 0
+    speculative-dspark-block-size: 6
+    schedule-policy: shortest-prefill-first
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '448'
+tp4c64spfratio:
+  template: tp4c56
+  args:
+    max-running-requests: 64
+    cuda-graph-max-bs-decode: 64
+    prefill-decode-interval: 0
+    speculative-dspark-block-size: 6
+    schedule-policy: shortest-prefill-first
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '448'
+    SGLANG_HICACHE_SWA_HOST_RATIO: '0.05'
+tp8c64spfswarshort:
+  template: tp8c36
+  args:
+    max-running-requests: 64
+    cuda-graph-max-bs-decode: 64
+    prefill-decode-interval: 0
+    speculative-dspark-block-size: 7
+    disable-attn-tp-gather: true
+    schedule-policy: shortest-prefill-first
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '512'
+    SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '448'
+    SGLANG_HICACHE_SWA_HOST_RATIO: '0.16'
+tp8c64widechunkivshort:
+  template: tp8c36
+  args:
+    max-running-requests: 64
+    cuda-graph-max-bs-decode: 64
+    prefill-decode-interval: 8
+    speculative-dspark-block-size: 7
+    disable-attn-tp-gather: true
+    chunked-prefill-size: 8192
     prefill-decode-interval-min-bs: 8
+    schedule-policy: shortest-prefill-first
     disable-prefill-cuda-graph: false
     cuda-graph-backend-prefill: breakable
     cuda-graph-max-bs-prefill: 2047
   env:
-    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '224'
-tp8c14stk:
-  template: tp8c1
-  args:
-    mem-fraction-static: 0.9
-  env:
-    SGLANG_OPT_ERGO_TOP_P_SM103_PLAN: '1'
-    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
-    SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
-tp4c32ivbqv:
-  template: tp4c36
-  args:
-    max-running-requests: 7
-    prefill-decode-interval: 128
-    speculative-dspark-block-size: 8
-  env:
-    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'
-    SGLANG_OPT_BQV_VERIFY: '1'
-tp4c32ivpg:
-  template: tp4c36
-  args:
-    max-running-requests: 7
-    prefill-decode-interval: 128
-    disable-prefill-cuda-graph: false
-    cuda-graph-backend-prefill: breakable
-    cuda-graph-max-bs-prefill: 2047
-tp4c32sixpgfuse:
-  template: tp4c36
-  args:
-    max-running-requests: 6
-    prefill-decode-interval: 96
-    disable-prefill-cuda-graph: false
-    cuda-graph-backend-prefill: breakable
-    cuda-graph-max-bs-prefill: 2047
-  env:
-    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
-tp4c32sixbqv:
-  template: tp4c36
-  args:
-    max-running-requests: 6
-    prefill-decode-interval: 96
-    speculative-dspark-block-size: 8
-  env:
-    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'
-    SGLANG_OPT_BQV_VERIFY: '1'
-tp4c48bqv:
-  template: tp4c36
-  args:
-    prefill-decode-interval: 24
-    speculative-dspark-block-size: 8
-  env:
-    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'
-    SGLANG_OPT_BQV_VERIFY: '1'
-tp4c48bqvsix:
-  template: tp4c36
-  args:
-    prefill-decode-interval: 24
-  env:
-    SGLANG_OPT_BQV_VERIFY: '1'
-tp8c50blkcapstack:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '512'
+    SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '448'
+tp8c64widechunkspfshort:
   template: tp8c36
   args:
-    max-running-requests: 16
-    prefill-decode-interval: 64
-    speculative-dspark-block-size: 8
+    max-running-requests: 64
+    cuda-graph-max-bs-decode: 64
+    prefill-decode-interval: 0
+    speculative-dspark-block-size: 7
+    disable-attn-tp-gather: true
+    chunked-prefill-size: 8192
+    schedule-policy: shortest-prefill-first
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '512'
+    SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '448'
+tp8c64wideshort:
+  template: tp8c36
+  args:
+    max-running-requests: 64
+    cuda-graph-max-bs-decode: 64
+    prefill-decode-interval: 0
+    speculative-dspark-block-size: 7
     disable-attn-tp-gather: true
     disable-prefill-cuda-graph: false
     cuda-graph-backend-prefill: breakable
-    cuda-graph-max-bs-prefill: 2560
+    cuda-graph-max-bs-prefill: 2047
   env:
-    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
-    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
-    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
-tp8c56gstack:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '512'
+    SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '448'
+tp8c64widespfshort:
   template: tp8c36
   args:
-    max-running-requests: 16
-    prefill-decode-interval: 64
+    max-running-requests: 64
+    cuda-graph-max-bs-decode: 64
+    prefill-decode-interval: 0
+    speculative-dspark-block-size: 7
     disable-attn-tp-gather: true
+    schedule-policy: shortest-prefill-first
     disable-prefill-cuda-graph: false
     cuda-graph-backend-prefill: breakable
-    cuda-graph-max-bs-prefill: 2560
+    cuda-graph-max-bs-prefill: 2047
   env:
-    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
-    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
-    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '512'
+    SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '448'

@@ -11,6 +11,7 @@ import tarfile
 from pathlib import Path
 
 import yaml
+from pack_server import load_pins
 from render import POINT, resolve
 
 HERE = Path(__file__).resolve().parent
@@ -49,7 +50,7 @@ def prepare(
     bundle = json.loads((source / "manifest.json").read_text())
     if bundle["InferenceX"] != revision:
         raise ValueError("Pack both serving repositories with this InferenceX revision.")
-    pins = json.loads((HERE / "server_pins.json").read_text())
+    pins = load_pins(baseline=point.endswith("baseline"))
     for name in ("sglang", "sgl-nvidia-mega"):
         if pins[name] != bundle[name]["commit"]:
             raise ValueError(f"unexpected {name} revision")
