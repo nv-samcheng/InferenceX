@@ -43,6 +43,7 @@ class RecipeTest(unittest.TestCase):
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         flag = "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH"
         for control, treatment in [
+            ("tp8c16pgivshortpre", "tp8c16pgivspgpre"),
             ("tp8c64wideswarshortpre", "tp8c64spgpre"),
             ("tp8c64spfswarivshortpre", "tp8c64spgivpre"),
         ]:

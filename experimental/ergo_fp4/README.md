@@ -59,6 +59,7 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c16capshort` | 16 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c16pgivshort` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c16pgivshortpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
+| `tp8c16pgivspgpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c16pgshort` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c16pgshortpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c32baseline` | 32 | 8 | 12 | 36 | 7 | 4.07 |
@@ -172,6 +173,7 @@ For each comparison, use the optimized build for both arms. Run the timed and na
 
 | Clients | Control | Variant | Deliberate change |
 | ---: | --- | --- | --- |
+| 16 | `tp8c16pgivshortpre` | `tp8c16pgivspgpre` | Enable prefill graphs through 6,144 with the prefill interval held at 48. |
 | 32 | `tp8c32peerswarshort` | `tp8c32peerspg` | Enable prefill graphs through 6,144 with the peer path active from 4,096. |
 | 64 | `tp8c64wideswarshortpre` | `tp8c64spgpre` | Enable prefill graphs through 6,144 under FCFS. |
 | 64 | `tp8c64spfswarivshortpre` | `tp8c64spgivpre` | Enable prefill graphs through 6,144 under shortest-prefill-first with interval 8. |
