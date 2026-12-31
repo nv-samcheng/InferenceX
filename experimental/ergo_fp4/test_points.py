@@ -15,6 +15,33 @@ GOLDEN = {6: "3.96", 7: "4.07", 8: "4.28"}
 
 
 class RecipeTest(unittest.TestCase):
+    def test_extensions_preserve_traffic(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        for control, treatment in [
+            ("tp8c4fastshort", "tp8c4pe"),
+            ("tp8c8fastshort", "tp8c8pe"),
+            ("tp8c32stackplainshort", "tp8c32peershort"),
+        ]:
+            a, b = [resolve(IX, name, points[name], "0" * 40) for name in (control, treatment)]
+            self.assertEqual(a["example_argv"], b["example_argv"])
+            self.assertEqual(a["golden_acceptance_length"], b["golden_acceptance_length"])
+            self.assertEqual(a["official"]["roles"]["agg"]["args"], b["official"]["roles"]["agg"]["args"])
+            self.assertNotEqual(a["client_env"]["RECIPE_FINGERPRINT"], b["client_env"]["RECIPE_FINGERPRINT"])
+
+    def test_incompatible_settings(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        for point, env in [
+            ("tp8c4pe", {"SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1"}),
+            ("tp8c8pe", {"SGLANG_OPT_ERGO_PE_RAW_TAIL": "0"}),
+            ("tp8c32peershort", {"SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "1"}),
+            ("tp8c32peershort", {"SGLANG_ERGO_SP_REPLICATED_SHARED": "0"}),
+        ]:
+            with self.subTest(point=point, env=env):
+                patch = copy.deepcopy(points[point])
+                patch["env"].update(env)
+                with self.assertRaises(ValueError):
+                    resolve(IX, point, patch, "0" * 40)
+
     def test_out_of_grid_traffic_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
@@ -50,6 +77,16 @@ class RecipeTest(unittest.TestCase):
                 self.assertEqual(
                     native, {k: v for k, v in timed.items() if k not in simulation(timed)}
                 )
+                if point.endswith("pre"):
+                    self.assertEqual(timed["SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER"], "1")
+                    self.assertEqual(
+                        timed.get("SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT"),
+                        "1" if conc == 64 else None,
+                    )
+                    self.assertEqual(
+                        timed.get("SGLANG_LOG_ERGO_NATIVE_LIMITS"),
+                        "1" if conc >= 16 else None,
+                    )
                 # A graph spanning the sequence-parallel threshold can select a
                 # different residual-add kernel from the unmodified prefill path.
                 self.assertNotIn("SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS", timed)
@@ -71,6 +108,26 @@ class RecipeTest(unittest.TestCase):
                 ]:
                     if key in timed:
                         self.assertGreaterEqual(int(timed[key]), cap * positions)
+
+    def test_reject_stale_fingerprint(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        point = "tp8c8fastshort"
+        base = resolve(IX, point, points[point], "0" * 40)
+        for mode in ("agentx", "native"):
+            for field in ("environment", "argument", "client", "missing"):
+                cfg = copy.deepcopy(base)
+                cfg["ergo_mode"] = mode
+                role = cfg["official"]["roles"]["agg"]
+                if field == "environment":
+                    role["env"]["SGLANG_OPT_BQV_VERIFY"] = "0"
+                elif field == "argument":
+                    role["args"]["prefill-decode-interval"] += 1
+                elif field == "client":
+                    cfg["client_env"]["DURATION"] = "120"
+                else:
+                    del cfg["client_env"]["RECIPE_FINGERPRINT"]
+                with self.assertRaisesRegex(ValueError, "recipe fingerprint"):
+                    mode_env(cfg, mode, "192.0.2.1")
 
     def test_reject_precision_or_curve_override(self) -> None:
         base = resolve(IX, "tp8c8", {"template": "tp8c1"}, "0" * 40)

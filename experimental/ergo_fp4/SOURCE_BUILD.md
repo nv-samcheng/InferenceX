@@ -14,7 +14,7 @@ umask 077
 export SRC="$PWD"
 [[ $IX_SHA =~ ^[0-9a-f]{40}$ ]]
 export IX_SHA
-branch=ergo-fp4-gb300-36h
+branch=ergo-fp4-gb300-36h-v2
 git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
     https://github.com/nv-samcheng/InferenceX.git InferenceX
 export IX="$SRC/InferenceX"

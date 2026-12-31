@@ -12,7 +12,9 @@ Use the same number of simultaneous **AgentX clients** as the reference row. The
 
 Choose one point per deployment. The suffix `baseline` selects [unmodified upstream sources](baseline_pins.json). Every other key selects the [optimized server pins](server_pins.json). Both use this InferenceX checkout for data, configuration, scoring and quality validation. The keys identify experiments. Eligibility for reporting requires the corresponding full profile, quality run, precision evidence and fresh-clone replay.
 
-The `short` suffix changes just the prefill CUDA graph limit from 2,560 to 2,047 tokens. The default capture grid then ends at 1,792. This keeps the graph path below the default 2,048-token threshold for sequence parallelism. For each deployment, verify the captured lengths in the server log and audit the executed arithmetic before accepting a result.
+The short prefill graph configuration changes the prefill CUDA graph limit from 2,560 to 2,047 tokens. The default capture grid then ends at 1,792. This keeps the graph path below the default 2,048-token threshold for sequence parallelism. Several variants inherit this setting from a control. Inspect the resolved settings for the chosen key, verify the captured lengths in the server log and audit the executed arithmetic before accepting a result.
+
+For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebaseline` for a separate matched-topology test against `tp8c64wideshort`. Keep the two comparisons separate. Pass one stock score per concurrency to [compare.py](compare.py).
 
 | Point | Clients | TP = EP = serving GPUs | Allocated GPUs | Max running requests | DSpark block | Golden AL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -23,41 +25,75 @@ The `short` suffix changes just the prefill CUDA graph limit from 2,560 to 2,047
 | `tp8c1prune` | 1 | 8 | 8 | 1 | 7 | 4.07 |
 | `tp8c1stk` | 1 | 8 | 8 | 1 | 7 | 4.07 |
 | `tp8c1stkgrouptwo` | 1 | 8 | 8 | 1 | 7 | 4.07 |
+| `tp8c1stkmrrpre` | 1 | 8 | 8 | 3 | 7 | 4.07 |
+| `tp8c1stkpre` | 1 | 8 | 8 | 1 | 7 | 4.07 |
 | `tp8c4baseline` | 4 | 8 | 8 | 14 | 7 | 4.07 |
 | `tp4c4fast` | 4 | 4 | 4 | 4 | 6 | 3.96 |
 | `tp8c4eager` | 4 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c4fastshort` | 4 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c4gateshort` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4host` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4pe` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4pehost` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4pehostpre` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4pepre` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4petile` | 4 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c4sixshort` | 4 | 8 | 8 | 4 | 6 | 3.96 |
 | `tp8c8baseline` | 8 | 8 | 8 | 14 | 7 | 4.07 |
 | `tp8c8alignedshort` | 8 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c8blockshort` | 8 | 8 | 8 | 8 | 8 | 4.28 |
 | `tp8c8capshort` | 8 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c8fastshort` | 8 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c8fastshortpre` | 8 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c8gateshort` | 8 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c8gateshortpre` | 8 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c8paceshort` | 8 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c8pe` | 8 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c8pepre` | 8 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c8petile` | 8 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c8plain` | 8 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c8sixshort` | 8 | 8 | 8 | 8 | 6 | 3.96 |
 | `tp8c8stackshort` | 8 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c16baseline` | 16 | 8 | 8 | 24 | 7 | 4.07 |
+| `tp8c16capshort` | 16 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c16pgivshort` | 16 | 8 | 8 | 16 | 7 | 4.07 |
+| `tp8c16pgivshortpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c16pgshort` | 16 | 8 | 8 | 16 | 7 | 4.07 |
+| `tp8c16pgshortpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c32baseline` | 32 | 8 | 12 | 36 | 7 | 4.07 |
 | `tp4c32openplain` | 32 | 4 | 4 | 32 | 6 | 3.96 |
 | `tp8c32holdplainshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
 | `tp8c32holdspfplainshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
 | `tp8c32paceplainshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
 | `tp8c32pacespfplainshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32peerholdshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32peershort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32peershortpre` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32peerswarshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32peerswarshortpre` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32peerwide` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32peerwidepre` | 32 | 8 | 12 | 32 | 7 | 4.07 |
 | `tp8c32spfplainshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
 | `tp8c32stackplainshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
+| `tp8c32stackswarshort` | 32 | 8 | 12 | 32 | 7 | 4.07 |
 | `tp4c64baseline` | 64 | 4 | 4 | 48 | 6 | 3.96 |
+| `tp8c64widebaseline` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp4c64spf` | 64 | 4 | 4 | 64 | 6 | 3.96 |
 | `tp4c64spfratio` | 64 | 4 | 4 | 64 | 6 | 3.96 |
+| `tp8c64packed` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64packedpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64packedspf` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64packedspfpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64spfswarivshort` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64spfswarivshortpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64spfswarshort` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64spfswarshortpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64widechunkivshort` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64widechunkspfshort` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64wideshort` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64widespfshort` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64wideswarshort` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64wideswarshortpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 
 ## Controlled comparisons
 
@@ -77,11 +113,56 @@ Use the same point for AgentX and native evaluation. To compare two points, repe
 | 16 | `tp8c16pgshort` | `tp8c16pgivshort` | Prefill interval from 24 to 48 decode steps. |
 | 32 | `tp8c32stackplainshort` | `tp8c32holdplainshort` | Prefill interval from 8 to 16 decode steps. |
 | 32 | `tp8c32stackplainshort` | `tp8c32spfplainshort` | Shortest-prefill-first scheduling. |
+| 32 | `tp8c32stackplainshort` | `tp8c32stackswarshort` | SWA host cache ratio from 0.04 to 0.32. |
+| 64 | `tp8c64wideshort` | `tp8c64wideswarshort` | SWA host cache ratio from 0.04 to 0.16 under FCFS. |
+| 64 | `tp8c64spfswarshort` | `tp8c64spfswarivshort` | Prefill interval from 0 to 8 decode steps. |
 | 64 | `tp8c64wideshort` | `tp8c64widespfshort` | Shortest-prefill-first scheduling. |
 | 64 | `tp8c64widespfshort` | `tp8c64spfswarshort` | SWA host cache ratio from 0.04 to 0.16. |
 | 64 | `tp8c64widespfshort` | `tp8c64widechunkspfshort` | Prefill chunk from 16,384 to 8,192 tokens. |
 
+### Additional controlled comparisons
+
+| Clients | Control | Variant | Deliberate change |
+| ---: | --- | --- | --- |
+| 1 | `tp8c1stkpre` | `tp8c1stkmrrpre` | Increase server admission from 1 to 3, set maximum decode graph batch to 3 and disable attention TP gather. Keep one AgentX client. |
+| 1 | `tp8c1stk` | `tp8c1stkpre` | Prebuild the SM103 cluster top-p plan. |
+| 4 | `tp8c4fastshort` | `tp8c4host` | Use four threads for long fields and cache tokenizations from 64 characters. |
+| 4 | `tp8c4fastshort` | `tp8c4pe` | Persistent experts for small batches with the TP8 MegaMoE fallback and FP32 rank reduction. |
+| 4 | `tp8c4pe` | `tp8c4pehost` | Use four threads for long fields and cache tokenizations from 64 characters. |
+| 4 | `tp8c4pehost` | `tp8c4pehostpre` | Prebuild the SM103 cluster top-p plan. |
+| 4 | `tp8c4pe` | `tp8c4pepre` | Prebuild the SM103 cluster top-p plan. |
+| 4 | `tp8c4pe` | `tp8c4petile` | Select the 16-row shared up-projection kernel at exactly 16 rows. |
+| 8 | `tp8c8fastshort` | `tp8c8fastshortpre` | Prebuild the SM103 cluster top-p plan. |
+| 8 | `tp8c8gateshort` | `tp8c8gateshortpre` | Prebuild the SM103 cluster top-p plan. |
+| 8 | `tp8c8fastshort` | `tp8c8pe` | Persistent experts for small batches with the TP8 MegaMoE fallback and FP32 rank reduction. |
+| 8 | `tp8c8pe` | `tp8c8pepre` | Prebuild the SM103 cluster top-p plan. |
+| 8 | `tp8c8pe` | `tp8c8petile` | Select the 16-row shared up-projection kernel at exactly 16 rows. |
+| 16 | `tp8c16pgshort` | `tp8c16capshort` | Server admission cap from 16 to 8, keeping 16 AgentX clients and a maximum decode graph batch of 16. |
+| 16 | `tp8c16pgivshort` | `tp8c16pgivshortpre` | Prebuild the SM103 cluster top-p plan. Enable native limit counters in both modes. |
+| 16 | `tp8c16pgshort` | `tp8c16pgshortpre` | Prebuild the SM103 cluster top-p plan. Enable native limit counters in both modes. |
+| 32 | `tp8c32holdplainshort` | `tp8c32peerholdshort` | Sequence-parallel attention with replicated weights above the 4,096-token threshold (inclusive). |
+| 32 | `tp8c32stackplainshort` | `tp8c32peershort` | Sequence-parallel attention with replicated weights above the 4,096-token threshold (inclusive). |
+| 32 | `tp8c32peershort` | `tp8c32peershortpre` | Prebuild the SM103 cluster top-p plan. Enable native limit counters in both modes. |
+| 32 | `tp8c32stackswarshort` | `tp8c32peerswarshort` | Sequence-parallel attention with replicated weights above the 4,096-token threshold (inclusive). |
+| 32 | `tp8c32peerswarshort` | `tp8c32peerswarshortpre` | Prebuild the SM103 cluster top-p plan. Enable native limit counters in both modes. |
+| 32 | `tp8c32peerswarshort` | `tp8c32peerwide` | Size all-reduce and norm staging by the local MegaMoE row width. |
+| 32 | `tp8c32peerwide` | `tp8c32peerwidepre` | Prebuild the SM103 cluster top-p plan. Enable native limit counters in both modes. |
+| 64 | `tp8c64widebaseline` | `tp8c64wideshort` | Runtime commits only. The recipe fingerprint is identical. |
+| 64 | `tp8c64wideswarshort` | `tp8c64packed` | Pack DSpark Q for verify graph batch sizes of at least eight. |
+| 64 | `tp8c64packed` | `tp8c64packedpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
+| 64 | `tp8c64spfswarshort` | `tp8c64packedspf` | Pack DSpark Q for verify graph batch sizes of at least eight. |
+| 64 | `tp8c64packedspf` | `tp8c64packedspfpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
+| 64 | `tp8c64spfswarivshort` | `tp8c64spfswarivshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
+| 64 | `tp8c64spfswarshort` | `tp8c64spfswarshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
+| 64 | `tp8c64wideswarshort` | `tp8c64wideswarshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
+
 For the sequence-parallel shared expert, `SGLANG_ERGO_SP_REPLICATED_SHARED=1` keeps a complete BF16 weight copy on each serving GPU. This trades memory for communication. A full-width GEMM or a different split can change floating-point summation order. Keep the original computation and accumulation precision. All C32 variants keep sequence-parallel prefill FFN norm fusion disabled to preserve the explicit FP32 addition in that path. Verify generated arithmetic before adding any fused alternative. The acceptance and accuracy checks complement an independent numerical audit.
+
+The peer-attention option replicates BF16 QKV and output weights, adding about 18 GiB per rank. It changes how sequence-parallel ranks exchange projections and where the output projection rounds. Audit the full-width FP32 accumulation, BF16 boundary, rank layout and cache pressure. Record any changes in summation order and compare accuracy on a separate native deployment.
+
+The persistent expert option uses a two-window schedule for one to eight decode or verify rows. The fused boundary carries a BF16 shared partial and an FP32 routed partial. Other shapes use the regular MegaMoE path. The smaller row reservation for local MegaMoE is incompatible with this boundary. Both the renderer and the runtime reject this combination.
+
+Points ending in `pre` move top-p plan construction into initialization. Report setup time separately and retain the entire official profiling window. At 16 or more clients these points also enable the [native limit diagnostic](quality/QUALITY.md#optional-gpqa-limit-audit). A difference between such a pair is the joint effect of the listed changes. Use the official native checks and audit the server logs in both modes. The counter emits no prompts or generated text.
 
 To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with Python 3.11 and PyYAML.
 

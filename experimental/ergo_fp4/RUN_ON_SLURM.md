@@ -31,6 +31,13 @@ Use the ARM64 image `lmsysorg/sglang:ergo-optimization-gb300-fab0560@sha256:6abf
 `base.sqsh` against the recorded file digest. This digest can depend on the importer. Keep the
 image and snapshots immutable throughout the comparison.
 
+Record the Enroot version, ARM64 manifest and image configuration digests alongside the
+squashfs checksum. Submit from a clean shell and keep a private record of any site-specific
+NCCL and SGLang overrides, including inherited settings. Exclude credentials and access tokens.
+Compare these settings across jobs before attributing a difference to a source change.
+The placement checks below assume OCI-JHB host naming, a single NVL72 block and a
+four-hour batch allocation under normal QoS.
+
 ## Seal the two releases
 
 Use the same private root and generation supplied to `prepare_release.py`. This block extracts the
@@ -91,10 +98,17 @@ Supply its recorded digest as `PIN`. Each attempt requests exactly `nodes` hosts
 The first one or two hosts run SGLang with four GPUs each, including the draft. A dedicated
 CPU client, where requested by the recipe, runs on one additional host. Keep both allocated and
 serving GPU counts. Divide throughput by all GPUs participating in inference.
+When `CLIENT` differs from `HEAD`, the timed and native client wrappers set
+`CUDA_VISIBLE_DEVICES=` in their clean environments. Verify the empty value in
+`client/metadata.json` under `env` for dedicated AgentX clients. Colocated clients
+and SGLang retain their existing device visibility.
 
 Run once for each mode on the submission host. Where a site lease manager is required, pass the
 same `sbatch` arguments through that manager with the recorded job name and lease comment.
 Use the site's authorized submission mechanism. Do not submit both ways.
+Keep `exec` in `--wrap` so a batch-shell TERM reaches the process with the cleanup trap.
+Preserve `events.log`, `cleanup.log` and `exit` for every attempt. A forced interruption
+can leave scratch data behind. Check job-specific cleanup before reusing the hosts.
 
 ```bash
 set -eo pipefail
@@ -112,14 +126,30 @@ sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos=normal \
     --job-name="$JOB_PREFIX-$POINT-$GEN" --nodes="$N" --segment="$N" \
     --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time=04:00:00 --no-requeue \
     --signal=B:TERM@120 --chdir="$R" --output="$R/logs/$POINT-$GEN-%j.log" \
-    --wrap="bash $release/batch.sh $POINT $GEN $PIN"
+    --wrap="exec bash $release/batch.sh $POINT $GEN $PIN"
 ```
+
+The batch script probes all allocated hosts, including a separate CPU client if present.
+It selects the first writable node-local directory available on every host. It tests
+`/raid/scratch`, then `/raid/tmp`, then `/tmp`. Use independent local disks with sufficient space on
+each host. The probe accepts ext-family, XFS and Btrfs filesystems. It records the
+eligible paths by rank in `raid.log` and the chosen job directory in `scratch.txt`.
+Record this choice for both arms of a controlled comparison. If there is no common
+directory the job stops before staging.
 
 On each serving node [server.sh](server.sh) builds and installs both wheels offline in fresh
 scratch before starting the server. The client runs directly on the host. The job records the
 `srun` arguments in `commands.sh` and the timed client records its exact invocation in
 `client/conc_<C>/benchmark_command.txt`. Check the [results](#check-the-run) after both jobs.
 
+
+Use a fresh scratch directory for every launch. The server sets `XDG_CACHE_HOME` to
+`$W/engine/cache` and the wheel build sets `SGLANG_CACHE_DIR` to `$W/engine/build/cache`.
+Preserve the build receipts and server logs in `RUN`. A wheel hash identifies the
+packaged code. To attribute a change to a generated kernel, capture the generated
+code and compiler details separately in a diagnostic job before scratch cleanup.
+Check the final `batch_end` event for a successful controller and cleanup, and
+check `cleanup.log` for every host. Leave unmarked or mismatched directories alone.
 
 ## Commands inside the allocation
 
@@ -253,10 +283,24 @@ step=(srun --jobid="$J" --overlap --ntasks-per-node=1 --kill-on-bad-exit=1)
 all=("${step[@]}" --mem=0 --nodes="$N" --ntasks="$N" --gres=gpu:4)
 serve=("${step[@]}" --nodes="$SERVERS" --ntasks="$SERVERS" --nodelist="$server_hosts" --gres=gpu:4)
 client=("${step[@]}" --cpu-bind=none --mem=0 --nodes=1 --ntasks=1 --nodelist="$CLIENT")
-prefix=/raid/tmp
-if ! "${all[@]}" -c1 bash -c 'test -d /raid/tmp && test -w /raid/tmp' >"$RUN/raid.log" 2>&1; then
-    prefix=/tmp
-fi
+roots=(/raid/scratch /raid/tmp /tmp)
+"${all[@]}" -c1 bash -c '
+    for p in "$@"; do
+        [[ -d $p && -w $p && -x $p && $(realpath -e "$p") == "$p" ]] || continue
+        case "$(stat -f -c %T "$p")" in
+            ext2/ext3|ext4|xfs|btrfs) printf "%s %s\n" "$SLURM_PROCID" "$p" ;;
+        esac
+    done
+' scratch-probe "${roots[@]}" >"$RUN/raid.log" 2>"$RUN/raid.err"
+prefix=
+for p in "${roots[@]}"; do
+    for ((i=0; i<N; i++)); do
+        grep -Fxq "$i $p" "$RUN/raid.log" || continue 2
+    done
+    prefix=$p
+    break
+done
+[[ -n $prefix ]] || { event no_common_scratch; exit 25; }
 export W="$prefix/$JOB_PREFIX-$J"
 echo "$W" >"$RUN/scratch.txt"
 controller= client_pid= image_pid=
@@ -378,7 +422,7 @@ rank=$SLURM_PROCID
 host=$(hostname -s)
 [[ $job =~ ^[0-9]+$ && $rank =~ ^[0-9]+$ && $(id -un) == "$EXPECTED_USER" ]]
 [[ $JOB_PREFIX =~ ^[a-zA-Z0-9_-]+$ && $SLURM_JOB_NAME == "$JOB_PREFIX-$POINT-$GEN" ]]
-[[ $RUN == "$R/runs/$POINT-$GEN-$job" && $W =~ ^(/raid)?/tmp/$JOB_PREFIX-$job$ ]]
+[[ $RUN == "$R/runs/$POINT-$GEN-$job" && $W =~ ^(/raid/scratch|/raid/tmp|/tmp)/$JOB_PREFIX-$job$ ]]
 [[ $(sed -n "$((rank+1))p" "$RUN/nodes.txt") == "$host" ]]
 case "$1" in
 platform)
@@ -409,6 +453,7 @@ print("CUDA driver API version",version.value,"visible GPUs", count.value)
 if count.value != 4:
     raise RuntimeError("CUDA visibility")
 PY
+    [[ $(realpath -e "${W%/*}") == "${W%/*}" ]]
     mkdir -m700 "$W"
     printf '%s' "$job" >"$W/.owner"
     mkdir -m700 "$W"/{hf_engine,work,tmp,cache}
@@ -446,10 +491,13 @@ clean)
 import os, shutil, socket
 from pathlib import Path
 p, j = Path(os.environ["W"]), os.environ["SLURM_JOB_ID"]
-if p.name != os.environ["JOB_PREFIX"]+"-"+j or p.parent.as_posix() not in ("/tmp","/raid/tmp") or p.is_symlink():
+if (p.name != os.environ["JOB_PREFIX"]+"-"+j or p.parent.as_posix() not in ("/raid/scratch","/raid/tmp","/tmp")
+        or p.parent.resolve(strict=True) != p.parent or p.is_symlink()):
     raise RuntimeError("unsafe scratch path")
 if p.exists():
-    if p.stat().st_uid != os.getuid() or (p/".owner").read_text()!=j:
+    marker = p / ".owner"
+    if (not p.is_dir() or p.stat().st_uid != os.getuid() or marker.is_symlink() or not marker.is_file()
+            or marker.stat().st_uid != os.getuid() or marker.read_text() != j):
         raise RuntimeError("wrong scratch owner")
     shutil.rmtree(p)
 print(socket.gethostname(),p,"removed or absent",not p.exists())
@@ -467,6 +515,11 @@ Require successful Slurm accounting and a clean exit from both controllers and b
 Keep `layout.json`, `build-*.json`, `server-rank*.json`, `server-mode.json` and `reference.json`
 for each job. Compare the three revisions, archive and package hashes, model snapshots,
 parallelism, client concurrency, precision and engine settings across both runs.
+Check each rank's graph capture and opt-in kernel messages. For recipes with flat
+router GEMV buckets, check when the 64-row variant first loads relative to prefill
+graph capture and profiling. Retain any in-window compilation stalls in the score.
+For top-p prebuild recipes, verify that the requested plans loaded before serving
+and inspect warnings about a fallback. Record initialization time separately.
 
 ```bash
 set -eo pipefail
@@ -483,6 +536,9 @@ PYTHONPATH="$IX/inferencex-e2e" python3.11 -B "$RECIPE/quality/compare_runs.py" 
 Check the [AgentX timer](README.md), official score, successful requests and any errors
 or drain cancellations from the raw logs. Separate the 3,600-second send window from
 warmup, request drain and scoring time. Reject early exits and incomplete profiles.
+Check top-level `error` fields in `profile_export.jsonl` separately for warmup and
+profiling. Reconcile both with phase counts and inspect missing outputs even when
+the phase log reports zero errors. A cancelled request may have no exported row.
 Use the unmodified official score. Require [SPEED-Bench acceptance, GSM8K and applicable GPQA
 Diamond](quality/QUALITY.md) on the paired native deployment with no simulation settings.
 Use the [comparison](COMPARE.md) at the same concurrency. Keep raw logs and site files private.

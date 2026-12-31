@@ -31,15 +31,39 @@ ARGS = {
     "schedule-policy",
     "speculative-dspark-block-size",
 }
+PE8 = {
+    "SGLANG_OPT_ERGO_PE8_MEGA": "1",
+    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS": "1",
+    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_WINDOWS": "2",
+    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST": "1",
+    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP": "2",
+    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_L2_AHEAD": "2",
+    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_PDL": "1",
+    "SGLANG_OPT_ERGO_PE_PUSH_BOUNDARY": "1",
+    "SGLANG_OPT_ERGO_PE_RAW_TAIL": "1",
+    "SGLANG_OPT_ERGO_PE_PRUNE_FC2": "1",
+    "SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM": "1",
+}
+FEATURES = {
+    "SGLANG_ERGO_LONG_TEXT_THREADS": "4",
+    "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "4096",
+    "SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS": "64",
+    "SGLANG_LOG_ERGO_NATIVE_LIMITS": "1",
+    "SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH": "8",
+    "SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1",
+    "SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT": "1",
+    "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER": "1",
+    "SGLANG_OPT_ERGO_UP_RELU2_TP8_M16": "1",
+}
 ENV = {
+    *PE8,
+    *FEATURES,
     "SGLANG_ERGO_SP_REPLICATED_SHARED",
     "SGLANG_HICACHE_SWA_HOST_RATIO",
     "SGLANG_OPT_BQV_VERIFY",
     "SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS",
     "SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS",
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
-    "SGLANG_OPT_ERGO_PE_PRUNE_FC2",
-    "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP",
     "SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV",
     "SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR",
     "SGLANG_OPT_ERGO_TOP_P_SM103_PLAN",
@@ -50,6 +74,49 @@ ENV = {
 def check(condition: bool, msg: str) -> None:
     if not condition:
         raise ValueError(msg)
+
+
+def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> None:
+    """Check the combinations used by the opt-in two-host recipes."""
+    args, env = role["args"], role["env"]
+    extra = patch.keys() & FEATURES.keys()
+    original = {"SGLANG_OPT_ERGO_PE_PRUNE_FC2", "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP"}
+    pe = bool(patch.keys() & (PE8.keys() - original))
+    if not (pe or extra):
+        return
+    check(tp == 8 and role["nodes"] == 2, "extensions require TP8")
+    check(all(patch[k] == FEATURES[k] for k in extra), "unexpected feature setting")
+    if pe:
+        check(all(patch.get(k) == v for k, v in PE8.items()), "incomplete PE8 settings")
+        check(
+            args["moe-a2a-backend"] == "megamoe"
+            and env.get("SGLANG_OPT_ERGO_AR_NORM_FUSION") == "1"
+            and env.get("SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS") != "1",
+            "PE8 requires the mixed FP32 push boundary",
+        )
+    if "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS" in extra:
+        check(
+            args["disable-attn-tp-gather"]
+            and env.get("SGLANG_ERGO_SP_REPLICATED_SHARED") == "1"
+            and env.get("SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV") == "5",
+            "peer attention requires the TP8 sequence-parallel recipe",
+        )
+    if "SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS" in extra:
+        check(
+            args["moe-a2a-backend"] == "megamoe"
+            and env.get("SGLANG_OPT_ERGO_AR_NORM_FUSION") == "1",
+            "wide rows require fused MegaMoE",
+        )
+    if "SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH" in extra:
+        check(args["speculative-dspark-block-size"] == 7, "packed Q requires DS7")
+    if "SGLANG_OPT_ERGO_UP_RELU2_TP8_M16" in extra:
+        check(
+            env.get("SGLANG_OPT_ERGO_UP_RELU2_EPILOGUE") == "1"
+            and env.get("SGLANG_OPT_ERGO_UP_RELU2_EARLY_TRIGGER") == "1",
+            "M16 uses the early-trigger shared expert",
+        )
+    if "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER" in extra:
+        check(env.get("SGLANG_OPT_SPEC_VERIFY_FAST_PROBS") == "1", "prebuild needs fast verify")
 
 
 def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[str, Any]:
@@ -89,6 +156,7 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
         "topology",
     )
     check(all(isinstance(v, str) for v in role["env"].values()), "non-string role environment")
+    check_extensions(tp, role, patch.get("env", {}))
     env = dict(
         MODEL=master["model"],
         MODEL_PREFIX=master["model-prefix"],

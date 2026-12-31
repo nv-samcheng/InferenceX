@@ -20,7 +20,11 @@ runtime="$(realpath -e "$VIRTUAL_ENV/..")"
 [[ "$(realpath -e "$VIRTUAL_ENV")" == "$runtime/venv" ]]
 mkdir -p "$output"
 cd "$output"
-exec env -i PATH="$runtime/venv/bin:/usr/bin:/bin" HOME="$output" LANG=C.UTF-8 TZ=UTC \
+mask=()
+if [[ ${CUDA_VISIBLE_DEVICES-unset} == "" ]]; then
+    mask+=(CUDA_VISIBLE_DEVICES=)
+fi
+exec env -i "${mask[@]}" PATH="$runtime/venv/bin:/usr/bin:/bin" HOME="$output" LANG=C.UTF-8 TZ=UTC \
     PYTHONPATH="$ix" PYTHONDONTWRITEBYTECODE=1 PYTHONSAFEPATH=1 PYTHONUNBUFFERED=1 \
     HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HOME="$output/hf" \
     AIPERF_RUNTIME_DIR="$runtime" AIPERF_DATASET_MMAP_CACHE_DIR="$output/mmap" \

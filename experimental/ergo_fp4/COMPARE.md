@@ -19,6 +19,25 @@ The `levels` table reports **independent coverage out of six**. Multiple success
 
 One GB300 run must meet all four conditions at the same concurrency as the MI355X row. Different parallelism configurations are allowed. No metric is transferred between runs. The per-GPU denominator must include all GPUs serving the run, including any dedicated draft, prefill or decode GPUs. The script checks reported role counts and the independently rounded total and per-GPU fields. Confirm the reported counts against the deployment separately.
 
+## First deployment and replication
+
+These are the primary V2 experiments selected before the first deployment. All six use TP8, EP8, PP1, DSpark block 7 and the corresponding golden acceptance length of 4.07. The [full catalogue and controls](README.md#point-selection) include diagnostic and alternate configurations. An entry in this table makes no performance claim.
+
+| Clients | Primary point | Serving GPUs | Reserved GPUs | Additional client-only hosts |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | `tp8c1stkpre` | 8 | 8 | 0 |
+| 4 | `tp8c4pe` | 8 | 8 | 0 |
+| 8 | `tp8c8pepre` | 8 | 8 | 0 |
+| 16 | `tp8c16pgivshortpre` | 8 | 8 | 0 |
+| 32 | `tp8c32peerswarshort` | 8 | 12 | 1 |
+| 64 | `tp8c64wideswarshortpre` | 8 | 12 | 1 |
+
+The two serving hosts each run four model ranks. At 32 and 64 clients the load generator runs on the CPU of a third host that reserves four GPUs. Check placement, server logs and device use to establish that these four GPUs perform no inference before accepting eight as the denominator. Report the full allocation alongside the serving count.
+
+Preserve all trials, including failed primaries. Identify any alternate selected after observing results. Lock one full recipe fingerprint and the three source revisions for each selected point, then repeat the [clean build](SOURCE_BUILD.md), timed deployment and native validation from a new directory. Retain both trial records and count only levels reached on both runs. Report C1 and C4 request counts because small changes to idle intervals can affect the number of completed turns.
+
+## Numerical thresholds
+
 | Level | P90 interactivity | Total and output throughput per GPU | P90 TTFT |
 | --- | --- | --- | --- |
 | 1 | ≥ MI355X | Both > MI355X | < MI355X |

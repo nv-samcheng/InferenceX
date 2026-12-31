@@ -44,6 +44,20 @@ bash "$RELEASE/quality/client_quality.sh" run
 2. The client then runs all 1,319 GSM8K cases. Both strict match and flexible extraction must reach 0.90. A single eval concurrency of at least 16 requires GPQA Diamond in the same lm-eval invocation. Its 198 questions run twice with shuffled choices and require strict match of at least 0.80. The client uses the standard InferenceX request limit of 262144 for GPQA on Ergo. The original SRT recipe caps generation at 131072 tokens. Retain that deployment setting and inspect any length-limited responses.
 3. Successful runs require both client processes to exit successfully and `$RUN/quality/quality.json` to contain `"status": "pass"`. A missing report counts as incomplete. When comparing to the timed run, verify the same recipe fingerprint, code revisions and server arguments. Confirm identical effective engine settings except for simulated acceptance and placement. Never use native evaluation requests to calculate AgentX performance.
 
+### Optional GPQA limit audit
+
+For points that explicitly set `SGLANG_LOG_ERGO_NATIVE_LIMITS=1`, the head server records counts and lengths for non-streaming requests with a 262,144-token request limit. This diagnostic leaves generation limits and official evaluation unchanged. After both jobs have stopped, run the following from the InferenceX checkout. Supply the two absolute run directories as `TIMED` and `NATIVE`. This example uses two serving hosts and includes GPQA.
+
+```bash
+set -euo pipefail
+diag=experimental/ergo_fp4/diagnostics
+python3.11 -B "$diag/test_native_limits.py"
+python3.11 -B "$diag/native_limits.py" --expected 0 "$TIMED/server.log" "$TIMED/server-rank1.log"
+python3.11 -B "$diag/native_limits.py" --expected 396 "$NATIVE/server.log" "$NATIVE/server-rank1.log"
+```
+
+Expect zero markers in native runs without GPQA. Inspect counts at the cap, unknown finish reasons, requests below the cap with a length stop and any missing, malformed or duplicate markers. A valid count does not establish accuracy, unique question coverage or speculative acceptance. Use the official native report for those checks.
+
 For offline verification, set `RUN` to the collected native run directory, and `RELEASE` to the matching staged release. Use the Python 3.11 AgentX client environment with the same InferenceX revision. The audit reads existing artifacts without launching inference or rewriting results.
 
 ```bash

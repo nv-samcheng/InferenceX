@@ -85,6 +85,13 @@ def mode_env(cfg: Json, mode: str, head_ip: str) -> dict[str, str]:
             },
             "expected AgentX golden over DSpark block size",
         )
+    client = cfg["client_env"].copy()
+    fingerprint = client.pop("RECIPE_FINGERPRINT", None)
+    canonical = json.dumps([recipe, client], sort_keys=True, separators=(",", ":"))
+    require(
+        fingerprint == hashlib.sha256(canonical.encode()).hexdigest(),
+        "recipe fingerprint does not match the serving and benchmark configuration",
+    )
     return env
 
 
