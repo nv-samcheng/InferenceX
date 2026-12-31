@@ -29,12 +29,52 @@ The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution
 | `tp4c52` | 4 | 52 | 22 | 6 | 3.96 |
 | `tp4c10` | 4 | 10 | 1 | 7 | 4.07 |
 | `tp4c48blk` | 4 | 48 | 24 | 8 | 4.28 |
+| `tp8c21blk` | 8 | 21 | 4 | 8 | 4.28 |
+| `tp8c24iv` | 8 | 24 | 2 | 7 | 4.07 |
+| `tp8c24ivblk` | 8 | 24 | 2 | 8 | 4.28 |
+| `tp8c32iv` | 8 | 32 | 4 | 7 | 4.07 |
+| `tp8c32ivblk` | 8 | 32 | 4 | 8 | 4.28 |
+| `tp8c44blk` | 8 | 44 | 12 | 8 | 4.28 |
+| `tp8c44blkcappg` | 8 | 44 | 16 | 8 | 4.28 |
+| `tp8c50blkiv` | 8 | 50 | 16 | 8 | 4.28 |
+| `tp8c50pgfuse` | 8 | 50 | 16 | 8 | 4.28 |
+| `tp8c50blkcappg` | 8 | 50 | 16 | 8 | 4.28 |
+| `tp8c56` | 8 | 56 | 16 | 7 | 4.07 |
+| `tp8c56blk` | 8 | 56 | 16 | 8 | 4.28 |
+| `tp4c32six` | 4 | 32 | 6 | 6 | 3.96 |
+| `tp4c32iv` | 4 | 32 | 7 | 6 | 3.96 |
+| `tp4c48pg` | 4 | 48 | 24 | 6 | 3.96 |
+| `tp4c50pgfuse` | 4 | 50 | 24 | 6 | 3.96 |
+| `tp4c52pg` | 4 | 52 | 22 | 6 | 3.96 |
+| `tp4c56pgfuse` | 4 | 56 | 28 | 6 | 3.96 |
+| `tp4c64` | 4 | 64 | 32 | 6 | 3.96 |
+| `tp4c64pg` | 4 | 64 | 32 | 6 | 3.96 |
 
 The `tp4c48blk` candidate tests a longer DSpark block with a matching golden curve. It increases the logits gather capacity to 216 columns for 24 active sequences with nine target positions each. Verify the native acceptance gate independently for each block length.
 
 These configurations test whether keeping fewer requests active during decode can protect P90 interactivity as more clients issue requests. The `tp8c14mem` override allocates a larger fraction of memory to the static pool. At `tp8c15`, prefill deferral can begin with one decoding request. The higher-concurrency TP4 configurations use shorter prefill intervals to give waiting prompts more frequent opportunities to run. Review P90 time to first token and request drain alongside interactivity. A point in this table is a candidate until its own timed and native runs pass validation.
 
 `tp8c24capoff` and `tp8c24capboth` form a matched pair. On `tp8c24capboth`, `tp8c21` and `tp8c24three`, the token-major router GEMV uses BF16 inputs and FP32 reduction. For eligible TP8 launches with one to eight rows, a single kernel combines sigmoid top-8 routing with the existing FP8 activation quantization for FP4 experts. Other shapes use the standard gate path. The server limits active requests independently of AgentX concurrency. A lower limit can improve full-response interactivity while increasing queueing and time to first token. Report time to first token and end-to-end latency alongside throughput and interactivity.
+
+### Test the higher-concurrency points
+
+The two C50 recipes below both limit the active batch to 16. Each uses eight DSpark proposals, a 48-step prefill interval and a minimum decode batch of eight for deferral. Both use the same golden acceptance length of 4.28.
+
+- `tp8c50blkiv` is the scheduler control.
+- `tp8c50pgfuse` adds breakable prefill graphs up to 2,560 tokens and two existing prefill fusions. One combines the feed-forward output and normalization operations. The other combines Q/K normalization, RoPE and KV store on eligible eager TP8 passes. Compare the aggregate effect of these three changes with the scheduler control.
+
+`tp8c44blkcappg` and `tp8c50blkcappg` also enable breakable prefill graphs. Their intervals are 56 and 64 steps respectively, with a minimum decode batch of four. A comparison between these two changes both concurrency and the scheduling policy.
+
+Use `tp4c48` and `tp4c48pg` to measure the effect of breakable prefill graphs on four GPUs with 24 active requests. The graph variant enables capture for passes through 2,047 tokens. The corresponding pairs at C52 and C64 are `tp4c52` / `tp4c52pg` and `tp4c64` / `tp4c64pg`. Check cancellations at drain in every run. The output and total throughput constraints both apply to the same job.
+
+The C24 and C32 TP8 points with longer prefill intervals exercise the interactivity trade-off. They can keep decode moving while new prompts wait. Include time to first token alongside throughput. A change in client concurrency can also change the mix of trace lengths, even with the same seed and data.
+
+Run the checks below from the InferenceX root on the packing host. They regenerate the upstream AgentX commands, check each point's golden acceptance length and verify that removing the simulation controls gives the corresponding native environment. They also exercise the reference thresholds. Runtime quality and throughput still require complete jobs on the cluster.
+
+```bash
+PYTHONPATH="$PWD/inferencex-e2e" python3.11 -B experimental/ergo_fp4/test_points.py
+python3.11 -B experimental/ergo_fp4/test_compare.py
+```
 
 ## Prepare the build inputs
 

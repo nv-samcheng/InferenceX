@@ -18,8 +18,11 @@ from infx.srt_slurm.variants import deep_merge
 MASTER_KEY = "ergo-fp4-gb300-sglang-agentic-dspark"
 POINT = re.compile(r"tp(4|8)c([1-9][0-9]*)[a-z]*")
 ARGS = {
+    "cuda-graph-backend-prefill",
     "cuda-graph-max-bs-decode",
+    "cuda-graph-max-bs-prefill",
     "disable-attn-tp-gather",
+    "disable-prefill-cuda-graph",
     "max-running-requests",
     "mem-fraction-static",
     "prefill-decode-interval",
@@ -28,6 +31,8 @@ ARGS = {
 }
 ENV = {
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
+    "SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS",
+    "SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV",
     "SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR",
     "SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS",
 }
