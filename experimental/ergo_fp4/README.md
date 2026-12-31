@@ -49,6 +49,15 @@ The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution
 | `tp4c56pgfuse` | 4 | 56 | 28 | 6 | 3.96 |
 | `tp4c64` | 4 | 64 | 32 | 6 | 3.96 |
 | `tp4c64pg` | 4 | 64 | 32 | 6 | 3.96 |
+| `tp8c14stk` | 8 | 14 | 1 | 7 | 4.07 |
+| `tp4c32ivbqv` | 4 | 32 | 7 | 8 | 4.28 |
+| `tp4c32ivpg` | 4 | 32 | 7 | 6 | 3.96 |
+| `tp4c32sixpgfuse` | 4 | 32 | 6 | 6 | 3.96 |
+| `tp4c32sixbqv` | 4 | 32 | 6 | 8 | 4.28 |
+| `tp4c48bqv` | 4 | 48 | 24 | 8 | 4.28 |
+| `tp4c48bqvsix` | 4 | 48 | 24 | 6 | 3.96 |
+| `tp8c50blkcapstack` | 8 | 50 | 16 | 8 | 4.28 |
+| `tp8c56gstack` | 8 | 56 | 16 | 7 | 4.07 |
 
 The `tp4c48blk` candidate tests a longer DSpark block with a matching golden curve. It increases the logits gather capacity to 216 columns for 24 active sequences with nine target positions each. Verify the native acceptance gate independently for each block length.
 
@@ -75,6 +84,14 @@ Run the checks below from the InferenceX root on the packing host. They regenera
 PYTHONPATH="$PWD/inferencex-e2e" python3.11 -B experimental/ergo_fp4/test_points.py
 python3.11 -B experimental/ergo_fp4/test_compare.py
 ```
+
+### Small-batch decode
+
+Compare `tp8c14mem` and `tp8c14stk` on the same source and dataset. Each uses 14 concurrent clients, one active request, block size 7 and a golden acceptance length of 4.07. The latter selects an SM103 cluster launch for small top-p sampling batches, skips the unused FC2 flag publication for the raw-tail PDL consumer and shards the draft commit projection by output column with an all-gather. The GEMM still uses full-K BF16 inputs and FP32 accumulation. Its scheduling can change floating-point rounding. No model tensor is compressed.
+
+### Sequence-parallel prefill
+
+The points with `SGLANG_ERGO_SP_REPLICATED_SHARED=1` gather the BF16 shared expert weights once before prefill. Each GPU computes its local token rows with the complete weights during sequence-parallel extends. This trades GPU memory for less communication. Account for the extra memory when selecting admission limits. The full-width GEMM can change the summation order.
 
 ## Prepare the build inputs
 

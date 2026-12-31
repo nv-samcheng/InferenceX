@@ -271,3 +271,88 @@ tp4c64pg:
     cuda-graph-max-bs-prefill: 2047
   env:
     SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '224'
+tp8c14stk:
+  template: tp8c1
+  args:
+    mem-fraction-static: 0.9
+  env:
+    SGLANG_OPT_ERGO_TOP_P_SM103_PLAN: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+tp4c32ivbqv:
+  template: tp4c36
+  args:
+    max-running-requests: 7
+    prefill-decode-interval: 128
+    speculative-dspark-block-size: 8
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'
+    SGLANG_OPT_BQV_VERIFY: '1'
+tp4c32ivpg:
+  template: tp4c36
+  args:
+    max-running-requests: 7
+    prefill-decode-interval: 128
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+tp4c32sixpgfuse:
+  template: tp4c36
+  args:
+    max-running-requests: 6
+    prefill-decode-interval: 96
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
+tp4c32sixbqv:
+  template: tp4c36
+  args:
+    max-running-requests: 6
+    prefill-decode-interval: 96
+    speculative-dspark-block-size: 8
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'
+    SGLANG_OPT_BQV_VERIFY: '1'
+tp4c48bqv:
+  template: tp4c36
+  args:
+    prefill-decode-interval: 24
+    speculative-dspark-block-size: 8
+  env:
+    SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '216'
+    SGLANG_OPT_BQV_VERIFY: '1'
+tp4c48bqvsix:
+  template: tp4c36
+  args:
+    prefill-decode-interval: 24
+  env:
+    SGLANG_OPT_BQV_VERIFY: '1'
+tp8c50blkcapstack:
+  template: tp8c36
+  args:
+    max-running-requests: 16
+    prefill-decode-interval: 64
+    speculative-dspark-block-size: 8
+    disable-attn-tp-gather: true
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2560
+  env:
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+tp8c56gstack:
+  template: tp8c36
+  args:
+    max-running-requests: 16
+    prefill-decode-interval: 64
+    disable-attn-tp-gather: true
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2560
+  env:
+    SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+    SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS: '1'
+    SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
