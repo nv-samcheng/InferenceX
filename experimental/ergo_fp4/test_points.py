@@ -73,6 +73,17 @@ class RecipeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve(IX, name, patch, "0" * 40)
 
+    def test_replicated_shared_expert_graph(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        expected = copy.deepcopy(points["tp8c64spgpre"])
+        expected["env"]["SGLANG_ERGO_SP_REPLICATED_SHARED"] = "1"
+        self.assertEqual(points["tp8c64spgrep"], expected)
+        cfg = resolve(IX, "tp8c64spgrep", expected, "0" * 40)
+        self.assertEqual(cfg["client_env"]["CONC"], "64")
+        self.assertEqual(cfg["physical_gpus"], 8)
+        self.assertTrue(cfg["dedicated_client"])
+        self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+
     def test_graph_peer_and_cache_controls(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         for control, treatment in [

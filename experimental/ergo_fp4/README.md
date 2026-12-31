@@ -101,6 +101,7 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c64spghighiv` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64spgivpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64spgpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c64spgrep` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 
 ## Controlled comparisons
 
@@ -176,14 +177,15 @@ For each comparison, use the optimized build for both arms. Run the timed and na
 | 16 | `tp8c16pgivshortpre` | `tp8c16pgivspgpre` | Enable prefill graphs through 6,144 with the prefill interval held at 48. |
 | 32 | `tp8c32peerswarshort` | `tp8c32peerspg` | Enable prefill graphs through 6,144 with the peer path active from 4,096. |
 | 64 | `tp8c64wideswarshortpre` | `tp8c64spgpre` | Enable prefill graphs through 6,144 under FCFS. |
+| 64 | `tp8c64spgpre` | `tp8c64spgrep` | Replicate the BF16 shared expert on each rank. Keep FCFS and the 6,144-token graph limit. |
 | 64 | `tp8c64spfswarivshortpre` | `tp8c64spgivpre` | Enable prefill graphs through 6,144 under shortest-prefill-first with interval 8. |
 | 64 | `tp8c64spfswarivshortpre` | `tp8c64highivpre` | SWA host cache ratio from 0.16 to 0.56. |
 | 64 | `tp8c64spgivpre` | `tp8c64spghighiv` | SWA host cache ratio from 0.16 to 0.56. |
 | 64 | `tp8c64highivpre` | `tp8c64spghighiv` | Enable prefill graphs through 6,144 with SWA host cache ratio 0.56. |
 
-Check all ranks for the 55 capture sizes at C64 or 56 at C32. Capture 2,047 so smaller requests cannot round into the sequence-parallel path at 2,048. At C32 capture 4,095 for the same reason at the peer exchange threshold of 4,096. Keep attention TP gather disabled. Audit actual live rows on every rank after padding, including the last rank and buffer reuse. Verify that padded rows do not enter expert dispatch and that the explicit FP32 addition is preserved. Count eager and graph forwards separately. A capture log alone cannot establish which path ran on a request.
+Check all ranks for the 55 capture sizes at C16 and C64 or 56 at C32. Capture 2,047 so smaller requests cannot round into the sequence-parallel path at 2,048. At C32 capture 4,095 for the same reason at the peer exchange threshold of 4,096. Keep attention TP gather disabled. Audit actual live rows on every rank after padding, including the last rank and buffer reuse. Verify that padded rows do not enter expert dispatch and that the explicit FP32 addition is preserved. Count eager and graph forwards separately. A capture log alone cannot establish which path ran on a request.
 
-For the sequence-parallel shared expert, `SGLANG_ERGO_SP_REPLICATED_SHARED=1` keeps a complete BF16 weight copy on each serving GPU. This trades memory for communication. A full-width GEMM or a different split can change floating-point summation order. Keep the original computation and accumulation precision. All C32 variants keep sequence-parallel prefill FFN norm fusion disabled to preserve the explicit FP32 addition in that path. Verify generated arithmetic before adding any fused alternative. The acceptance and accuracy checks complement an independent numerical audit.
+For the sequence-parallel shared expert, `SGLANG_ERGO_SP_REPLICATED_SHARED=1` keeps a complete BF16 weight copy on each serving GPU. This trades memory for communication. Compare the KV pool sizes after weight loading and report any cache pressure or retractions. A full-width GEMM or a different split can change floating-point summation order. Keep the original computation and accumulation precision. All sequence-parallel graph recipes keep sequence-parallel prefill FFN norm fusion disabled to preserve the explicit FP32 addition in that path. Verify generated arithmetic before adding any fused alternative. The acceptance and accuracy checks complement an independent numerical audit.
 
 The peer-attention option replicates BF16 QKV and output weights, adding about 18 GiB per rank. It changes how sequence-parallel ranks exchange projections and where the output projection rounds. Audit the full-width FP32 accumulation, BF16 boundary, rank layout and cache pressure. Record any changes in summation order and compare accuracy on a separate native deployment.
 
