@@ -28,6 +28,63 @@ class RecipeTest(unittest.TestCase):
             self.assertEqual(a["official"]["roles"]["agg"]["args"], b["official"]["roles"]["agg"]["args"])
             self.assertNotEqual(a["client_env"]["RECIPE_FINGERPRINT"], b["client_env"]["RECIPE_FINGERPRINT"])
 
+    def test_sp_graph(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        flag = "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH"
+        for control, treatment in [
+            ("tp8c64wideswarshortpre", "tp8c64spgpre"),
+            ("tp8c64spfswarivshortpre", "tp8c64spgivpre"),
+        ]:
+            a, b = [resolve(IX, name, points[name], "0" * 40) for name in (control, treatment)]
+            self.assertEqual(a["example_argv"], b["example_argv"])
+            patch = copy.deepcopy(points[treatment])
+            self.assertEqual(patch["env"].pop(flag), "1")
+            self.assertEqual(len(patch["args"].pop("cuda-graph-bs-prefill")), 55)
+            patch["args"]["cuda-graph-max-bs-prefill"] = 2047
+            self.assertEqual(patch, points[control])
+        name = "tp8c64spgpre"
+        for key, value in [
+            ("disable-attn-tp-gather", False),
+            ("disable-prefill-cuda-graph", True),
+            ("cuda-graph-max-bs-prefill", 2047),
+            ("cuda-graph-bs-prefill", [2048, 6144]),
+            ("cuda-graph-bs-prefill", [2047, 2048, 2048, 6144]),
+            ("cuda-graph-bs-prefill", [2048, 2047, 6144]),
+            ("cuda-graph-bs-prefill", [2047, 2048, "4096", 6144]),
+        ]:
+            patch = copy.deepcopy(points[name])
+            patch["args"][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                resolve(IX, name, patch, "0" * 40)
+        patch = copy.deepcopy(points[name])
+        del patch["env"][flag]
+        with self.assertRaises(ValueError):
+            resolve(IX, name, patch, "0" * 40)
+
+    def test_graph_peer_and_cache_controls(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        for control, treatment in [
+            ("tp8c64spfswarivshortpre", "tp8c64highivpre"),
+            ("tp8c64spgivpre", "tp8c64spghighiv"),
+        ]:
+            option = copy.deepcopy(points[treatment])
+            ratio = "SGLANG_HICACHE_SWA_HOST_RATIO"
+            self.assertEqual(option["env"][ratio], "0.56")
+            option["env"][ratio] = "0.16"
+            self.assertEqual(option, points[control])
+        name = "tp8c32peerspg"
+        option = copy.deepcopy(points[name])
+        bounds = option["args"]["cuda-graph-bs-prefill"]
+        self.assertEqual(len(bounds), 56)
+        bounds.remove(4095)
+        with self.assertRaisesRegex(ValueError, "peer exchange"):
+            resolve(IX, name, option, "0" * 40)
+        self.assertEqual(bounds, points["tp8c64spgpre"]["args"]["cuda-graph-bs-prefill"])
+        del option["args"]["cuda-graph-bs-prefill"]
+        option["args"]["cuda-graph-max-bs-prefill"] = 2047
+        self.assertEqual(option["env"].pop("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH"), "1")
+        self.assertEqual(option, points["tp8c32peerswarshort"])
+
     def test_incompatible_settings(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         for point, env in [
@@ -92,11 +149,16 @@ class RecipeTest(unittest.TestCase):
                 self.assertNotIn("SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS", timed)
                 if not args["disable-prefill-cuda-graph"]:
                     self.assertEqual(args["cuda-graph-backend-prefill"], "breakable")
-                    self.assertNotIn("cuda-graph-bs-prefill", args)
                     threshold = int(
                         timed.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048")
                     )
-                    self.assertLess(args["cuda-graph-max-bs-prefill"], threshold)
+                    if timed.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1":
+                        self.assertTrue(args["disable-attn-tp-gather"])
+                        self.assertIn(threshold - 1, args["cuda-graph-bs-prefill"])
+                        self.assertEqual(args["cuda-graph-max-bs-prefill"], 6144)
+                    else:
+                        self.assertNotIn("cuda-graph-bs-prefill", args)
+                        self.assertLess(args["cuda-graph-max-bs-prefill"], threshold)
                 if timed.get("SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV") == "5":
                     self.assertEqual(tp, 8)
                     self.assertEqual(args["attention-backend"], "trtllm_mha")

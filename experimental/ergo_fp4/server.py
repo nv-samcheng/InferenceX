@@ -24,6 +24,7 @@ MODEL = "Amazon-FMR/Ergo"
 REVISION = "6c3135eb42c8ef2ae46eb693e1a503f57432ff26"
 DRAFT_REVISION = "dd6ea892381880c614a3b6167efb37ebd6dc781f"
 BONUS = "SGLANG_OPT_DSPARK_SIM_BONUS_FROM_ACCEPT_PROBS"
+NATIVE_LIMIT_KEYS = ("SGLANG_LOG_ERGO_NATIVE_LIMITS", "SGLANG_MAX_NEW_TOKENS_LIMIT")
 
 
 def simulation(env: Mapping[str, str]) -> dict[str, str]:
@@ -35,6 +36,9 @@ def launch_env(spec: Json, parent: Mapping[str, str]) -> dict[str, str]:
     result = dict(parent)
     for key in simulation(parent):
         del result[key]
+    # Pin both launch controls to the recipe, including absent settings.
+    for key in NATIVE_LIMIT_KEYS:
+        result.pop(key, None)
     result.update(spec["env"])
     return result
 
@@ -127,6 +131,11 @@ def build_proof(run: Path, rank: int, revision: str) -> dict[str, str]:
     return {**pins, "site": str(site)}
 
 
+def native_limits(env: Mapping[str, str]) -> dict[str, str | None]:
+    """Capture only these launch controls. A null value means the key was absent."""
+    return {k: env.get(k) for k in NATIVE_LIMIT_KEYS}
+
+
 def attest(spec: Json, pid: int) -> Json:
     # Read only child launch evidence. Do not persist the full process environment.
     proc = Path("/proc") / str(pid)
@@ -140,10 +149,14 @@ def attest(spec: Json, pid: int) -> Json:
     require(argv == [os.fsencode(v) for v in spec["argv"]], "child argv mismatch")
     env = {}
     builds = {}
+    limits = {}
     for item in (proc / "environ").read_bytes().split(b"\0"):
         key, _, value = item.partition(b"=")
+        name = os.fsdecode(key)
+        if spec["mode"] == "native" and name in NATIVE_LIMIT_KEYS:
+            require(name not in limits, "duplicate native limit control")
+            limits[name] = value.decode()
         if "build" in spec:
-            name = os.fsdecode(key)
             if name in BUILD_KEYS:
                 builds[name] = os.fsdecode(value)
             elif name == "PYTHONPATH":
@@ -152,8 +165,13 @@ def attest(spec: Json, pid: int) -> Json:
             env[key.decode()] = value.decode()
     require(builds == spec.get("build", {}), "child import path or source commit mismatch")
     require(env == simulation(spec["env"]), "child simulation configuration mismatch")
+    extra = {}
+    if spec["mode"] == "native":
+        require(native_limits(limits) == native_limits(spec["env"]), "native limit controls mismatch")
+        extra["native_limits"] = native_limits(limits)
     return dict(
         pid=pid,
+        **extra,
         launch_utc=utc(),
         argv_verified=True,
         build=builds,
@@ -202,6 +220,11 @@ def verify(run: Path, mode: str) -> Json:
             require(
                 all(spec["infrastructure"][k] == proof[k] for k in BUILD_KEYS),
                 "launch commit does not match build",
+            )
+        if mode == "native":
+            require(
+                started.get("native_limits") == native_limits(spec["env"]),
+                f"{name} native limit controls mismatch",
             )
         for key, value in expected.items():
             require(spec.get(key) == value, f"{name} spec mismatch in {key}")

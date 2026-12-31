@@ -46,6 +46,8 @@ bash "$RELEASE/quality/client_quality.sh" run
 
 ### Optional GPQA limit audit
 
+The native server records the two launch controls `SGLANG_LOG_ERGO_NATIVE_LIMITS` and `SGLANG_MAX_NEW_TOKENS_LIMIT` from the spawned server process. Check `native_limits` in each rank's launch evidence against the intended environment. A JSON null means the key was absent at launch. An inherited launch value does not establish the effective limit inside a tokenizer worker. Check the per-request diagnostic separately. Missing markers leave that diagnostic unverified.
+
 For points that explicitly set `SGLANG_LOG_ERGO_NATIVE_LIMITS=1`, the head server records counts and lengths for non-streaming requests with a 262,144-token request limit. This diagnostic leaves generation limits and official evaluation unchanged. After both jobs have stopped, run the following from the InferenceX checkout. Supply the two absolute run directories as `TIMED` and `NATIVE`. This example uses two serving hosts and includes GPQA.
 
 ```bash

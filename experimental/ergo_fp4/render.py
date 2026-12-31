@@ -20,6 +20,7 @@ POINT = re.compile(r"tp(4|8)c(1|4|8|16|32|64)[a-z]*")
 ARGS = {
     "chunked-prefill-size",
     "cuda-graph-backend-prefill",
+    "cuda-graph-bs-prefill",
     "cuda-graph-max-bs-decode",
     "cuda-graph-max-bs-prefill",
     "disable-attn-tp-gather",
@@ -53,6 +54,7 @@ FEATURES = {
     "SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1",
     "SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT": "1",
     "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER": "1",
+    "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH": "1",
     "SGLANG_OPT_ERGO_UP_RELU2_TP8_M16": "1",
 }
 ENV = {
@@ -79,6 +81,32 @@ def check(condition: bool, msg: str) -> None:
 def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> None:
     """Check the combinations used by the opt-in two-host recipes."""
     args, env = role["args"], role["env"]
+    buckets = args.get("cuda-graph-bs-prefill")
+    if "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch:
+        check(
+            tp == 8
+            and args["moe-a2a-backend"] == "megamoe"
+            and args.get("disable-attn-tp-gather") is True
+            and args.get("disable-prefill-cuda-graph") is False
+            and args.get("cuda-graph-backend-prefill") == "breakable"
+            and env.get("SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL") == "1"
+            and env.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048") == "2048"
+            and "SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS" not in env,
+            "SP graph requires the TP8 sequence-parallel prefill recipe",
+        )
+        check(
+            isinstance(buckets, list)
+            and all(type(b) is int and b > 0 for b in buckets)
+            and buckets == sorted(set(buckets))
+            and 2047 in buckets
+            and 2048 in buckets
+            and buckets[-1] == args.get("cuda-graph-max-bs-prefill") == 6144,
+            "SP graph needs ordered buckets at the SP threshold and through 6144",
+        )
+        if "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS" in env:
+            check(4095 in buckets, "SP graph needs a bucket just below peer exchange")
+    else:
+        check("cuda-graph-bs-prefill" not in args, "explicit buckets require SP graph")
     extra = patch.keys() & FEATURES.keys()
     original = {"SGLANG_OPT_ERGO_PE_PRUNE_FC2", "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP"}
     pe = bool(patch.keys() & (PE8.keys() - original))
