@@ -28,6 +28,17 @@ class RecipeTest(unittest.TestCase):
             self.assertEqual(a["official"]["roles"]["agg"]["args"], b["official"]["roles"]["agg"]["args"])
             self.assertNotEqual(a["client_env"]["RECIPE_FINGERPRINT"], b["client_env"]["RECIPE_FINGERPRINT"])
 
+    def test_one_client_persistent_experts(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        expected = copy.deepcopy(points["tp8c4pepre"])
+        expected["args"]["max-running-requests"] = 3
+        expected["args"]["cuda-graph-max-bs-decode"] = 3
+        self.assertEqual(points["tp8c1pepre"], expected)
+        cfg = resolve(IX, "tp8c1pepre", expected, "0" * 40)
+        self.assertEqual(cfg["client_env"]["CONC"], "1")
+        self.assertEqual(cfg["physical_gpus"], 8)
+        self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+
     def test_sp_graph(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         flag = "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH"

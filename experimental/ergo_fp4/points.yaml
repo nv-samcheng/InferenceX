@@ -14,6 +14,29 @@ tp4c1meg:
     speculative-dspark-block-size: 7
 tp8c1off:
   template: tp8c1
+tp8c1pepre:
+  template: tp8c14
+  args:
+    max-running-requests: 3
+    cuda-graph-max-bs-decode: 3
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_PE8_MEGA: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_WINDOWS: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_L2_AHEAD: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_PDL: '1'
+    SGLANG_OPT_ERGO_PE_PUSH_BOUNDARY: '1'
+    SGLANG_OPT_ERGO_PE_RAW_TAIL: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM: '1'
+    SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER: '1'
 tp8c1proj:
   template: tp8c1
   env:

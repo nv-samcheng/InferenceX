@@ -21,6 +21,7 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c1baseline` | 1 | 8 | 8 | 1 | 7 | 4.07 |
 | `tp4c1meg` | 1 | 4 | 4 | 3 | 7 | 4.07 |
 | `tp8c1off` | 1 | 8 | 8 | 1 | 7 | 4.07 |
+| `tp8c1pepre` | 1 | 8 | 8 | 3 | 7 | 4.07 |
 | `tp8c1proj` | 1 | 8 | 8 | 1 | 7 | 4.07 |
 | `tp8c1prune` | 1 | 8 | 8 | 1 | 7 | 4.07 |
 | `tp8c1stk` | 1 | 8 | 8 | 1 | 7 | 4.07 |
@@ -160,6 +161,10 @@ Use the same point for AgentX and native evaluation. To compare two points, repe
 | 64 | `tp8c64spfswarivshort` | `tp8c64spfswarivshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
 | 64 | `tp8c64spfswarshort` | `tp8c64spfswarshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
 | 64 | `tp8c64wideswarshort` | `tp8c64wideswarshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
+
+### One-client alternative
+
+Use `tp8c1pepre` to run one AgentX client with server admission and maximum decode graph batch both set to three. It uses persistent experts, the MegaMoE fallback, a prefill interval of one and breakable graphs through the 2,047-token limit. The renderer chooses the same SRT template as `tp8c4pepre` and sets benchmark concurrency from the C1 point key. Compare performance to `tp8c1stkpre` at C1 only. The two C1 recipes change multiple runtime settings together, so their difference cannot isolate one feature.
 
 ### Sequence-parallel prefill graphs
 
