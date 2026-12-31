@@ -1,0 +1,23 @@
+{
+  "base_installer_sha256": "e6184ce10e266134fdcfa401e8f1a95005bcd4f18d16b62b757323e2833fe9a9",
+  "base_metadata_sha256": "6c6d8db6306b7133a0ca962be83bf6a080a19db925656ae26a6d4488156a5607",
+  "base_overlay_sha256": "4050d29817fb218bbd9fdcb2f11afeb601071e76460dc951a8e6e6efeb6ce2cd",
+  "base_record_sha256": "ff99c0e8c1238409aebe6188015a70eb91043e0f0930d59c924aba9b34b51969",
+  "base_wheel_sha256": "da266b2640c891e0e1d24f528a428ca85b913feb9aea66f822bd40b04478044c",
+  "distribution": "ai-dynamo",
+  "flag": "SGLANG_OPT_AGG_EARLY_PROMPT_RELEASE",
+  "installed_record_sha256": "f5b28fc8ee243fdb05e125a612a9609a5dc2d209249545d8c9481e0744a98899",
+  "installed_sha256": "4d2affa37c0c3f080aef810f19ddccbff2da433cbd30060285c864116460904c",
+  "matched_record_members": 1468,
+  "module": "dynamo/sglang/request_handlers/llm/decode_handler.py",
+  "original_sha256": "f9ff087038e3302e633fa904649e64af0ffe6eae24835885d756eafb15431dfe",
+  "parent_image_sha256": "eaee2443e1a0565b3a09e418293c965c3be000dc6d5d0ef706cf3e0f5b26f056",
+  "patch_sha256": "e7514faeed6b13c4cd9cfa500649d87110ad9261b53e20c20fecebccf12a682c",
+  "schema": 1,
+  "supplement_commit": "5cf1f60c22822bade6003b60aeccb6e38d4b6756",
+  "supplement_ref": "agentx/glm53-flash-cca6-dyn1",
+  "version": "1.9.0.dev20261210",
+  "wheel": "ai_dynamo-1.9.0.dev20261210-py3-none-any.whl",
+  "wheel_note": "All 1468 hashed members match the installed RECORD. Original installer URL unknown.",
+  "wheel_sha256": "889cdc6481d926745b2b6ff9b17479d759a0747e65ae0d96c9f41139ef488df2"
+}

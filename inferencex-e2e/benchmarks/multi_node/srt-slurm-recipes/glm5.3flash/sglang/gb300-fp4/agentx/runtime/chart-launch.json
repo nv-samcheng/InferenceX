@@ -1,0 +1,57 @@
+{
+  "revision": "w02",
+  "recipe_revision": "n16b",
+  "sglang": "fd6514effe2aa8f1e995f5bf94333b7c36aa7dfa",
+  "sglang_version": "0.0.0.dev1+gfd6514eff",
+  "mega": "dea672abd64e36621de78c7bc64683d83dcee6e2",
+  "mega_version": "0.1.0.dev0",
+  "dynamo": "1.9.0.dev20261210",
+  "model": "1d00738646cbb0c6d0a9eb403dac5f366f1473a7",
+  "srt_slurm": "3c7032156d3c8650a3e02d80afeca11ed1dd23f2",
+  "image_sha256": "eaee2443e1a0565b3a09e418293c965c3be000dc6d5d0ef706cf3e0f5b26f056",
+  "identity_sha256": "e9d1677c9d92cc73e09867ba6899a17e81d43b34c328a40dcb2c40be19ba13a4",
+  "release_sha256": "24a4a0a2af68fecea90662bccc1c8792fdf028a682df7fc4cdfc98831dd80692",
+  "agentx": "1.0.14",
+  "agentx_sha256": "43707f5377ef8095d9afec60aab1ecc8782aa878d022e528332a0b793d56ceaf",
+  "agentx_pins_sha256": "e21d03ed441e307b84dd1010efc0e17c4d8d9ee9b1dfa3718bc81edadaa6275f",
+  "overlay_sha256": "2e41dc4e0dfd2fa7269e8354ce566cce079f5bc493f83d665f31a85d31fe59bf",
+  "overlay_variant": "w02-dyn1",
+  "dynamo_early_sha256": "1f28ee0390d550d561f52becaa66f30cb0b2042f0b86b1faeb5653e50ca54258",
+  "dynamo_patch_sha256": "e7514faeed6b13c4cd9cfa500649d87110ad9261b53e20c20fecebccf12a682c",
+  "scope": "full run candidate",
+  "evaluation_inferencex": "675a508520e5008c59c52d67e3ceb1f6aa6d5695",
+  "dataset": "semianalysis_cc_traces_weka_062126",
+  "dataset_revision": "23f152f6f0f9399a85901b89a6458def0ef16729",
+  "traces_sha256": "29b6a19e751ff5230771519aab755f80a0f43a4ba9cf96b72d3a6a437ec99276",
+  "golden": {
+    "length": 3.6,
+    "method": "match-expected",
+    "token_mode": "real-draft-token"
+  },
+  "overrides": {
+    "tp16-c1": {
+      "worker": {
+        "env": {
+          "SGLANG_NVIDIA_MEGA_VERIFY_GATE_V8": "1",
+          "SGLANG_OPT_NEXTN_ROUTE_UNROLL": "1",
+          "SGLANG_OPT_DSA_PACKED_MUV_R6": "1",
+          "SGLANG_NVIDIA_MEGA_KDA_PERSIST_TP16_COMPACT": "1",
+          "SGLANG_NVIDIA_MEGA_ARMHC_TP16_SLOT_POLL": "1",
+          "SGLANG_NVIDIA_MEGA_KDA_PERSIST_EARLY_QK": "1",
+          "SGLANG_OPT_NEXTN_EH_TABLE16_FAST": "1",
+          "SGLANG_NVIDIA_MEGA_VERIFY_HEAD_PL2_MIB": "32",
+          "SGLANG_OPT_NEXTN_ROUTE_WINDOW": "1",
+          "SGLANG_OPT_DSA_QA6_RMS_PDL": "1",
+          "SGLANG_NVIDIA_MEGA_KDA_PERSIST_TP16_SPLIT_HEAD": "1",
+          "SGLANG_NVIDIA_MEGA_H54_PIPELINE_TP16": "1",
+          "SGLANG_NVIDIA_MEGA_H54_PIPELINE_TP16_GRID32": "1",
+          "SGLANG_OPT_GLM_TP16_SHARED_DOWN_COMPACT": "1",
+          "SGLANG_OPT_SPEC_CHAIN_TOPP_PREBUILD": "1",
+          "SGLANG_OPT_AGG_EARLY_PROMPT_RELEASE": "1",
+          "SGLANG_OPT_DSA_H109_WAIT_INPUTS": "1",
+          "SGLANG_OPT_NEXTN_WAIT_INPUTS": "1"
+        }
+      }
+    }
+  }
+}

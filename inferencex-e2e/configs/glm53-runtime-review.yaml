@@ -1,5 +1,5 @@
 glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
-  image: registry.invalid/sglang-agentx:review-41d59c3c7-ffc4fd0ee
+  image: registry.invalid/sglang-agentx:n16b-fd6514eff-dea672abd
   model: nvidia/GLM-5.3-Flash-NVFP4
   model-prefix: glm5.3flash
   runner: cluster:gb300-nv
@@ -48,7 +48,7 @@ glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
           ep: 1
           dp-attn: false
 glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg:
-  image: registry.invalid/sglang-agentx:review-41d59c3c7-ffc4fd0ee
+  image: registry.invalid/sglang-agentx:n16b-fd6514eff-dea672abd
   model: nvidia/GLM-5.3-Flash-NVFP4
   model-prefix: glm5.3flash
   runner: cluster:gb300-nv
