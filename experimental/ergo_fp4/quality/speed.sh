@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -eo pipefail
+umask 077
+
+if [[ $# != 6 ]]; then
+    echo "Usage: bash speed.sh IX_ROOT MAIN_MODEL_PATH BASE_URL SPEED_DATASET OUT_DIR BLOCK_SIZE" >&2
+    exit 2
+fi
+ix="$(realpath -e "$1")"
+source "$ix/benchmarks/check_env.sh"
+model="$(realpath -e "$2")"
+base_url="$3"
+dataset="$(realpath -e "$4")"
+output="$(realpath -m "$5")"
+block_size="$6"
+check_env_vars VIRTUAL_ENV ix model base_url dataset output block_size
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+runtime="$(realpath -e "$VIRTUAL_ENV/..")"
+[[ "$(realpath -e "$VIRTUAL_ENV")" == "$runtime/venv" ]]
+mkdir -p "$output"
+cd "$output"
+exec env -i PATH="$runtime/venv/bin:/usr/bin:/bin" HOME="$output" LANG=C.UTF-8 TZ=UTC \
+    PYTHONPATH="$ix" PYTHONDONTWRITEBYTECODE=1 PYTHONSAFEPATH=1 PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HOME="$output/hf" \
+    AIPERF_RUNTIME_DIR="$runtime" AIPERF_DATASET_MMAP_CACHE_DIR="$output/mmap" \
+    AIPERF_SERVER_URL="$base_url" AIPERF_SERVER_METRICS_URLS="$base_url/metrics" \
+    AL_GATE=true AL_GATE_TIMEOUT_S=1800 AL_GATE_DRAFT_TOKENS="$block_size" \
+    AL_GATE_DATASET="$dataset" AL_GATE_OUTPUT_DIR="$output" RESULT_FILENAME=speed \
+    THINKING_MODE=thinking_on MODEL="$model" SERVED_MODEL_NAME=Amazon-FMR/Ergo FRAMEWORK=sglang \
+    "$runtime/venv/bin/python" "$here/validate_speed.py"

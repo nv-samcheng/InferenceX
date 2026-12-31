@@ -1,0 +1,28 @@
+tp8c4:
+  template: tp8c1
+tp8c8:
+  template: tp8c1
+tp8c11cap:
+  template: tp8c14
+  args:
+    max-running-requests: 3
+    cuda-graph-max-bs-decode: 11
+    disable-attn-tp-gather: true
+tp8c24capoff:
+  args:
+    max-running-requests: 6
+  env: {}
+  template: tp8c24
+tp8c24capboth:
+  args:
+    max-running-requests: 6
+  env:
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+  template: tp8c24
+tp8c40:
+  template: tp8c36
+tp4c40:
+  template: tp4c36
+  args:
+    prefill-decode-interval: 24
