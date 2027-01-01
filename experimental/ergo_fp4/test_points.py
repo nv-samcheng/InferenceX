@@ -346,6 +346,22 @@ class RecipeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve(IX, "tp8c4tsixunioncolo", off, "0" * 40)
 
+    def test_f6_c78_point(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        cfg = resolve(IX, "tp8c78fmcolo", points["tp8c78fmcolo"], "0" * 40)
+        role = cfg["official"]["roles"]["agg"]
+        self.assertEqual(cfg["client_env"]["CONC"], "78")
+        self.assertEqual(role["args"]["max-running-requests"], 78)
+        self.assertEqual(role["args"]["cuda-graph-bs-decode"][-1], 78)
+        for name, value in (
+            ("SGLANG_OPT_ERGO_CTX_FA4", "8"),
+            ("SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS", "2048"),
+            ("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "513"),
+        ):
+            self.assertEqual(role["env"][name], value)
+        self.assertEqual((cfg["nodes"], cfg["physical_gpus"]), (2, 8))
+        self.assertFalse(cfg["dedicated_client"])
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
