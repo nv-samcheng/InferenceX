@@ -235,6 +235,70 @@ class PdQualityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     pd_speed.check_result(speed_dir(root, target, **change), target, PROMPTS)
 
+    def test_audit_requires_both_client_steps(self) -> None:
+        run = self.run_dir
+        out = run / "quality"
+        (out / "eval").mkdir(parents=True)
+        inputs = {}
+        for name, key in (("hf_home", "data_manifest"), ("runtime", "eval_manifest")):
+            manifest = out / "eval" / f"{name}.tar.sha256"
+            manifest.write_text(name)
+            inputs[key] = sha(manifest)
+        target = pd_quality.plan(run)
+        speed = speed_dir(out, target)
+        counters = pd_speed.check_result(speed, target, PROMPTS)
+        validation = dict(
+            counters,
+            status="pass",
+            concurrency=pd_quality.speedbench.REPLAY_CONCURRENCY,
+            prompts_sha256=pd_quality.speedbench.PROMPTS_SHA256,
+        )
+        (speed / "validation.json").write_text(json.dumps(validation))
+        prepared = dict(target, job_id=JOB, input_sha256=inputs)
+        (out / "prepared.json").write_text(json.dumps(prepared))
+        stages = {"speed": {"end_ns": 1, "returncode": 0}, "eval": {"start_ns": 2, "returncode": 0}}
+        (out / "stages.json").write_text(json.dumps(stages))
+        with (
+            mock.patch.dict(os.environ, {"SLURM_JOB_ID": JOB, "CUDA_VISIBLE_DEVICES": ""}),
+            mock.patch("socket.gethostname", return_value=target["client_host"]),
+            mock.patch.object(pd_quality.quality, "eval_check", return_value={}),
+        ):
+            for phase in ("stage", "run"):
+                pd_quality.quality.record_placement(run, phase)
+            verdict = pd_quality.audit(run)
+            self.assertEqual(verdict["status"], "pass", verdict["errors"])
+            self.assertEqual(verdict["speed"], counters)
+            for phase in ("stage", "run"):
+                path = out / f"placement-{phase}.json"
+                self.assertEqual(verdict["files_sha256"][f"quality/{path.name}"], sha(path))
+                receipt = verdict["placement"][path.name]
+                self.assertEqual(receipt["host"], target["client_host"])
+                with self.subTest(phase=phase):
+                    wrong = dict(receipt, phase="run" if phase == "stage" else "stage")
+                    path.write_text(json.dumps(wrong))
+                    invalid = pd_quality.audit(run)
+                    self.assertEqual(invalid["status"], "fail")
+                    self.assertIn(f"placement-{phase}: wrong client step", invalid["errors"])
+                    path.write_text(json.dumps(receipt))
+
+    def test_run_rechecks_stage_before_launch(self) -> None:
+        run = self.run_dir
+        (run / "quality").mkdir()
+        stage = run / "quality" / "placement-stage.json"
+        with (
+            mock.patch.object(sys, "argv", ["pd_quality.py", "run", str(run)]),
+            mock.patch.dict(os.environ, {"SLURM_JOB_ID": JOB, "CUDA_VISIBLE_DEVICES": ""}),
+            mock.patch("socket.gethostname", return_value=pd_quality.plan(run)["client_host"]),
+            mock.patch.object(pd_quality, "launch") as launch,
+        ):
+            pd_quality.quality.record_placement(run, "stage")
+            receipt = json.loads(stage.read_text())
+            receipt["host"] = receipt["client"] = HOSTS[0]
+            stage.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "wrong native client host"):
+                pd_quality.main()
+            launch.assert_not_called()
+
     def test_recipe_placement_receipts_fit_the_pd_layout(self) -> None:
         (self.run_dir / "quality").mkdir()
         env = {"SLURM_JOB_ID": JOB, "CUDA_VISIBLE_DEVICES": ""}
