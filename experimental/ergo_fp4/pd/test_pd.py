@@ -46,6 +46,7 @@ class PdTest(unittest.TestCase):
             (cfg["physical_gpus"], cfg["nodes"], cfg["dedicated_client"]), (12, 3, False)
         )
         self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+        self.assertNotIn("placement", cfg["official"]["benchmark"])
         for role in (prefill, decode):
             self.assertEqual(role["env"]["SGLANG_SIMULATE_ACC_LEN"], "4.07")
             self.assertEqual(role["args"]["speculative-dspark-block-size"], 7)

@@ -246,6 +246,8 @@ def resolve_pd(
     check_roles(roles, {name: layout[name]["tp"] for name in ROLES})
     recipe = copy.deepcopy(bases["decode"]["official"])
     recipe["roles"] = roles
+    # The PD layout places the client, so the template's client host does not carry over.
+    recipe["benchmark"].pop("placement", None)
     pool = hicache_pool_gb(roles, layout)
     env = client_env(bases["decode"]["client_env"], layout, conc, pool)
     gpus = sum(layout[name]["tp"] * layout[name]["workers"] for name in ROLES)
