@@ -122,11 +122,11 @@ def checks(conc: int, measured: Rates, ttft: Decimal, level: int) -> dict[str, b
     return passed
 
 
-def load_score(path: Path) -> dict[str, Any]:
+def load_score(path: Path, *, any_concurrency: bool = False) -> dict[str, Any]:
     payload = path.read_bytes()
     result = json.loads(payload, parse_float=Decimal)
     measured = rates(result)
-    if result["conc"] not in TARGETS:
+    if not any_concurrency and result["conc"] not in TARGETS:
         raise ValueError(f"{path} has no MI355X target at concurrency {result['conc']}")
     latency = result["request_metrics"]["latency"]
     return {
@@ -165,8 +165,29 @@ def improvements(run: dict[str, Any], reference: dict[str, Any]) -> dict[str, De
     }
 
 
+def grade(
+    run: dict[str, Any], row: int, reference: dict[str, Any], control: dict[str, Any] | None
+) -> tuple[dict[str, Any], list[int]]:
+    graded: dict[str, Any] = {"vs_mi355x_pct": improvements(run, reference)}
+    if control is not None:
+        graded["vs_baseline_pct"] = improvements(run, control)
+    graded["checks"] = {}
+    matched = []
+    for level in LEVELS:
+        passed = checks(row, Rates(**run["rates"]), run["p90_ttft_s"], level)
+        graded["checks"][level] = passed
+        if all(passed.values()):
+            matched.append(level)
+    graded["matched_levels"] = matched
+    return graded, matched
+
+
 def compare(
-    paths: list[Path], uplift_percent: int = 0, *, baselines: list[Path] | None = None
+    paths: list[Path],
+    uplift_percent: int = 0,
+    *,
+    baselines: list[Path] | None = None,
+    any_concurrency: bool = False,
 ) -> dict[str, Any]:
     if uplift_percent not in LEVELS.values():
         raise ValueError("expected an uplift percentage of 0, 30 or 50")
@@ -182,29 +203,40 @@ def compare(
         if c in stock:
             raise ValueError(f"multiple baseline scores at concurrency {c}")
         stock[c] = control
+    if stock and any_concurrency and TARGETS.keys() - stock.keys():
+        missing = sorted(TARGETS.keys() - stock.keys())
+        raise ValueError(f"missing baseline at concurrency {missing}")
 
     runs = []
     covered: dict[int, set[int]] = {level: set() for level in LEVELS}
     for path in paths:
-        run = load_score(path)
+        run = load_score(path, any_concurrency=any_concurrency)
         c = run["conc"]
-        run["vs_mi355x_pct"] = improvements(run, references[c])
-        if stock:
-            if c not in stock:
+        if any_concurrency:
+            # Each run is graded against every MI355X row; a row counts only if this one run
+            # meets all four conditions for it.
+            run["mi355x_rows"] = {}
+            for row in TARGETS:
+                graded, matched = grade(run, row, references[row], stock.get(row))
+                run["mi355x_rows"][row] = graded
+                for level in matched:
+                    covered[level].add(row)
+            run["matched_mi355x_concurrency"] = [
+                row for row, graded in run["mi355x_rows"].items()
+                if chosen in graded["matched_levels"]
+            ]
+        else:
+            if stock and c not in stock:
                 raise ValueError(f"missing baseline at concurrency {c}")
-            run["vs_baseline_pct"] = improvements(run, stock[c])
-        run["checks"] = {}
-        run["matched_levels"] = []
-        for level in LEVELS:
-            passed = checks(c, Rates(**run["rates"]), run["p90_ttft_s"], level)
-            run["checks"][level] = passed
-            if all(passed.values()):
-                run["matched_levels"].append(level)
+            graded, matched = grade(run, c, references[c], stock.get(c))
+            run.update(graded)
+            for level in matched:
                 covered[level].add(c)
-        run["matched_mi355x_concurrency"] = [c] if chosen in run["matched_levels"] else []
+            run["matched_mi355x_concurrency"] = [c] if chosen in matched else []
         runs.append(run)
     return {
         "scope": "Numerical comparison only. Verify full AgentX protocol, builds and quality separately.",
+        "any_concurrency": any_concurrency,
         "uplift_percent": uplift_percent,
         "mi355x": references,
         "sglang_baseline": stock,
@@ -233,6 +265,11 @@ def main() -> None:
         "--require-all", action="store_true", help="exit 1 if a target is uncovered"
     )
     parser.add_argument(
+        "--any-concurrency",
+        action="store_true",
+        help="grade every run against all six MI355X rows regardless of its client concurrency",
+    )
+    parser.add_argument(
         "--uplift-percent",
         type=int,
         default=0,
@@ -241,7 +278,12 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
-        report = compare(args.scores, args.uplift_percent, baselines=args.baseline)
+        report = compare(
+            args.scores,
+            args.uplift_percent,
+            baselines=args.baseline,
+            any_concurrency=args.any_concurrency,
+        )
     except (OSError, KeyError, ValueError, TypeError, ArithmeticError) as exc:
         parser.error(str(exc))
     print(json.dumps(report, default=str, allow_nan=False, indent=2))

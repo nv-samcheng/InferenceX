@@ -107,6 +107,40 @@ class TestCompare(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing baseline"):
             compare([a], baselines=[self.write("c", fixture(4))])
 
+    def test_any_concurrency(self) -> None:
+        between = self.write("c13", fixture(13, itl=0.003, ttft=0.3, total=8000, output=60))
+        with self.assertRaisesRegex(ValueError, "no MI355X target"):
+            compare([between])
+        row = compare([between], any_concurrency=True)["gb300"][0]
+        self.assertEqual(row["matched_mi355x_concurrency"], [8])
+        self.assertEqual(row["mi355x_rows"][8]["matched_levels"], [1])
+        self.assertFalse(row["mi355x_rows"][4]["checks"][1]["p90_intvty"])
+        self.assertFalse(row["mi355x_rows"][16]["checks"][1]["tput_per_gpu"])
+        strong = self.write("c3", fixture(3, itl=0.001, ttft=0.25, total=100000, output=500))
+        report = compare([between, strong], 50, any_concurrency=True)
+        self.assertEqual(report["levels"][3]["coverage"], "6/6")
+        self.assertEqual(report["levels"][1]["covered"], [1, 4, 8, 16, 32, 64])
+        self.assertEqual(report["gb300"][1]["matched_mi355x_concurrency"], list(TARGETS))
+        self.assertEqual(report["uncovered"], [])
+        late = self.write("late", fixture(3, itl=0.001, ttft=0.34544, total=100000, output=500))
+        self.assertEqual(
+            compare([late], 50, any_concurrency=True)["uncovered"], [4]
+        )
+
+    def test_any_concurrency_baseline(self) -> None:
+        run = self.write("c13", fixture(13, itl=0.0032, ttft=0.3, total=8000, output=60))
+        stock = [
+            self.write(f"b{c}", fixture(c, itl=0.0064, ttft=0.6, total=4000, output=30))
+            for c in TARGETS
+        ]
+        row = compare([run], baselines=stock, any_concurrency=True)["gb300"][0]
+        self.assertEqual(
+            row["mi355x_rows"][8]["vs_baseline_pct"],
+            dict(p90_intvty=100, tput_per_gpu=100, output_tput_per_gpu=100, ttft_reduction=50),
+        )
+        with self.assertRaisesRegex(ValueError, "missing baseline"):
+            compare([run], baselines=stock[:-1], any_concurrency=True)
+
     def test_gpu_denominator(self) -> None:
         data = dict(fixture(), disagg=True, num_prefill_gpu=4, num_decode_gpu=4)
         score = self.write("paired", data)

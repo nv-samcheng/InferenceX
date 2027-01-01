@@ -11,13 +11,13 @@ done
 python3.11 -B experimental/ergo_fp4/compare.py "${controls[@]}" --require-all --uplift-percent 50 "${SCORES:?}"/*_conc*.json > "$SCORES/comparison.json"
 ```
 
-Omit the baseline arguments for a numerical comparison against MI355X alone. If supplied, baselines must be unique at each concurrency and cover every measured concurrency. Each run includes its score SHA-256, GPU count, parallelism, four checks per level and improvements against the references. Positive improvement means higher rates or lower TTFT. Exact decimals are JSON strings.
+Add `--any-concurrency` when a score may cover an MI355X row measured at a different client concurrency. Omit the baseline arguments for a numerical comparison against MI355X alone. If supplied, baselines must be unique at each concurrency and cover every measured concurrency. Each run includes its score SHA-256, GPU count, parallelism, four checks per level and improvements against the references. Positive improvement means higher rates or lower TTFT. Exact decimals are JSON strings.
 
 The `levels` table reports **independent coverage out of six**. Multiple successes at one concurrency count once per level. `--uplift-percent` selects 0 (default), 30 or 50 for the top-level `uncovered` field and `--require-all` exit status. Incomplete coverage with that flag exits 1 after writing the report.
 
 ## What counts as a numerical match
 
-One GB300 run must meet all four conditions at the same concurrency as the MI355X row. Different parallelism configurations are allowed. No metric is transferred between runs. The per-GPU denominator must include all GPUs serving the run, including any dedicated draft, prefill or decode GPUs. The script checks reported role counts and the independently rounded total and per-GPU fields. Confirm the reported counts against the deployment separately.
+One GB300 run must meet all four conditions for the MI355X row. By default the run's client concurrency must equal the row's. With `--any-concurrency` every run is graded against all six rows, so a run at any client concurrency can cover any row; each run reports `mi355x_rows` with the checks, improvements and matched levels per row, and baselines must then cover all six rows. Different parallelism configurations are allowed. No metric is transferred between runs. The per-GPU denominator must include all GPUs serving the run, including any dedicated draft, prefill or decode GPUs. The script checks reported role counts and the independently rounded total and per-GPU fields. Confirm the reported counts against the deployment separately.
 
 ## First deployment and replication
 
