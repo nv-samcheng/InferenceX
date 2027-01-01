@@ -3,12 +3,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
-import socket
 import subprocess
 import sys
 import time
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +41,6 @@ EVAL_KEYS = {
     "RECIPE_FINGERPRINT",
     "THINKING_MODE",
 }
-GPU_PACKAGE = re.compile(r"^(torch|nvidia|cuda|cupy|jax|tensorflow|triton|pynvml)", re.IGNORECASE)
 PLACEMENTS = ("placement-stage.json", "placement-run.json")
 
 
@@ -152,49 +148,6 @@ def eval_env(run: Path, target: Json) -> dict[str, str]:
     return child
 
 
-def cuda_mask(env: Mapping[str, str]) -> str:
-    value = env.get("CUDA_VISIBLE_DEVICES")
-    return "<unset>" if value is None else value
-
-
-def placement(action: str, run: Path, target: Json) -> Json:
-    status = Path("/proc/self/status").read_text().splitlines()
-    [cpus] = [
-        line.split(":", 1)[1].strip() for line in status if line.startswith("Cpus_allowed_list:")
-    ]
-    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
-    site = Path(sys.prefix) / "lib" / version / "site-packages"
-    return dict(
-        action=action,
-        utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        job_id=os.environ["SLURM_JOB_ID"],
-        host=socket.gethostname().split(".")[0],
-        planned_host=target["client_host"],
-        pid=os.getpid(),
-        cgroup=Path("/proc/self/cgroup").read_text().strip(),
-        cuda_visible_devices=cuda_mask(os.environ),
-        child_cuda_visible_devices={
-            "speed": cuda_mask(speed_env(target, run / "quality" / "speed")),
-            "eval": cuda_mask(eval_env(run, target)),
-        },
-        cpus_allowed=cpus,
-        client_gpu_packages=sorted(p.name for p in site.iterdir() if GPU_PACKAGE.match(p.name)),
-    )
-
-
-def placement_errors(receipts: Mapping[str, Json], job: str) -> list[str]:
-    errors = [f"missing {name}" for name in PLACEMENTS if name not in receipts]
-    for name, receipt in sorted(receipts.items()):
-        masks = {"self": receipt["cuda_visible_devices"], **receipt["child_cuda_visible_devices"]}
-        if any(mask != "" for mask in masks.values()):
-            errors.append(f"{name}: client CUDA_VISIBLE_DEVICES not empty {masks}")
-        if receipt["host"] != receipt["planned_host"]:
-            errors.append(f"{name}: client ran on {receipt['host']}, not {receipt['planned_host']}")
-        if receipt["job_id"] != job:
-            errors.append(f"{name}: client job {receipt['job_id']} differs from {job}")
-    return errors
-
-
 def preflight(run: Path, target: Json) -> Json:
     prepared = quality.preflight(run, target)
     prepared["input_sha256"].update(
@@ -300,9 +253,12 @@ def audit(run: Path) -> Json:
                 verdict.update(quality.eval_check(out / "eval", target))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             errors.append(f"{key}: {exc}")
-    placements = {name: read(out / name) for name in PLACEMENTS if (out / name).is_file()}
-    errors += placement_errors(placements, prepared["job_id"])
-    verdict["placement"] = placements
+    for phase in ("stage", "run"):
+        try:
+            quality.check_placement(run, phase, prepared["job_id"])
+        except (ValueError, KeyError, OSError) as exc:
+            errors.append(f"placement-{phase}: {exc}")
+    verdict["placement"] = {name: read(out / name) for name in PLACEMENTS if (out / name).is_file()}
     verdict["errors"] = errors
     if not errors:
         verdict["status"] = "pass"
@@ -328,13 +284,8 @@ def main() -> int:
     if args.action == "plan":
         print(json.dumps(target))
         return 0
-    if args.action in ("stage", "run"):
-        require(
-            socket.gethostname().split(".")[0] == target["client_host"]
-            and os.environ["CUDA_VISIBLE_DEVICES"] == "",
-            "client placement",
-        )
     if args.action == "stage":
+        quality.record_placement(run, "stage")
         prepared = preflight(run, target)
         subprocess.run(
             [str(Path(sys.executable).with_name("aiperf")), "profile", "--help"],
@@ -342,10 +293,8 @@ def main() -> int:
             check=True,
         )
         save(out / "prepared.json", prepared)
-        save(out / PLACEMENTS[0], placement("stage", run, target))
         return 0
     if args.action == "run":
-        require(preflight(run, target) == read(out / "prepared.json"), "preflight inputs changed")
         require(
             not any(
                 (out / key).exists()
@@ -353,7 +302,9 @@ def main() -> int:
             ),
             "refusing to reuse a quality result directory",
         )
-        save(out / PLACEMENTS[1], placement("run", run, target))
+        quality.record_placement(run, "run")
+        quality.check_placement(run, "stage", os.environ["SLURM_JOB_ID"])
+        require(preflight(run, target) == read(out / "prepared.json"), "preflight inputs changed")
         launch(run, target)
     verdict = audit(run)
     if args.action == "run":

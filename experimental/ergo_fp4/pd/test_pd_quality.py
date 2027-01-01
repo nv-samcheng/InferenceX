@@ -235,24 +235,24 @@ class PdQualityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     pd_speed.check_result(speed_dir(root, target, **change), target, PROMPTS)
 
-    def test_placement_errors(self) -> None:
-        receipt = dict(
-            job_id=JOB,
-            host="nvl72a-T04",
-            planned_host="nvl72a-T04",
-            cuda_visible_devices="",
-            child_cuda_visible_devices={"speed": "", "eval": ""},
-        )
-        both = {name: receipt for name in pd_quality.PLACEMENTS}
-        self.assertEqual(pd_quality.placement_errors(both, JOB), [])
-        self.assertEqual(
-            pd_quality.placement_errors({"placement-stage.json": receipt}, JOB),
-            ["missing placement-run.json"],
-        )
-        bad = dict(receipt, cuda_visible_devices="<unset>", host="nvl72a-T01", job_id="1")
-        errors = pd_quality.placement_errors({**both, "placement-run.json": bad}, JOB)
-        self.assertEqual(len(errors), 3)
-        self.assertIn("'self': '<unset>'", errors[0])
+    def test_recipe_placement_receipts_fit_the_pd_layout(self) -> None:
+        (self.run_dir / "quality").mkdir()
+        env = {"SLURM_JOB_ID": JOB, "CUDA_VISIBLE_DEVICES": ""}
+        record, check = pd_quality.quality.record_placement, pd_quality.quality.check_placement
+        with mock.patch.dict(os.environ, env):
+            with mock.patch("socket.gethostname", return_value="nvl72a-T04.cluster"):
+                record(self.run_dir, "stage")
+                check(self.run_dir, "stage", JOB)
+                with (
+                    mock.patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "0"}),
+                    self.assertRaisesRegex(ValueError, "empty CUDA mask"),
+                ):
+                    record(self.run_dir, "run")
+            with (
+                mock.patch("socket.gethostname", return_value="nvl72a-T01"),
+                self.assertRaisesRegex(ValueError, "wrong native client host"),
+            ):
+                record(self.run_dir, "run")
 
 
 if __name__ == "__main__":
