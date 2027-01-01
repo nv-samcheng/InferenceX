@@ -46,7 +46,14 @@ PE8 = {
     "SGLANG_OPT_ERGO_PE_PRUNE_FC2": "1",
     "SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM": "1",
 }
+VERIFY_SP = {
+    "SGLANG_OPT_ERGO_VERIFY_SEQ_PARALLEL_MIN_ROWS": "136",
+    "SGLANG_OPT_ERGO_VERIFY_RS_NORM": "1",
+    "SGLANG_OPT_ERGO_VERIFY_MOE_RS_NORM": "1",
+    "SGLANG_OPT_ERGO_VERIFY_RS_GATHER": "1",
+}
 FEATURES = {
+    **VERIFY_SP,
     "ERGO_DG_GRID_COMBINE": "1",
     "SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS": "64",
     "SGLANG_ERGO_LONG_TEXT_THREADS": "4",
@@ -177,6 +184,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
         check(
             isinstance(decode, list)
             and all(type(b) is int and b > 0 for b in decode)
+            and bool(decode)
             and decode == sorted(set(decode))
             and decode[-1] == args.get("cuda-graph-max-bs-decode"),
             "decode graph sizes must be ordered and end at the decode graph limit",
@@ -271,6 +279,34 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and env.get("SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS") != "1",
             "PE8 requires the mixed FP32 push boundary",
         )
+    if extra & VERIFY_SP.keys():
+        # F8 uses DS7, with eight target rows per active request. The
+        # measured transition is B16 replicated to B17 sequence parallel.
+        check(
+            env.get("SGLANG_OPT_ERGO_VERIFY_SEQ_PARALLEL_MIN_ROWS") == "136"
+            and env.get("SGLANG_ERGO_SEQ_PARALLEL_MULTIMEM") == "1"
+            and env.get("SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL") == "1"
+            and args.get("moe-a2a-backend") == "megamoe"
+            and args.get("dtype") == "bfloat16"
+            and args.get("speculative-algorithm") == "DSPARK"
+            and args.get("speculative-dspark-block-size") == 7
+            and not args.get("enable-dp-attention", False)
+            and type(args.get("max-running-requests")) is int
+            and args["max-running-requests"] >= 17
+            and decode is not None and 16 in decode and decode[-1] >= 17,
+            "SP verify requires TP8 DS7 MegaMoE, multimem and a B16 graph boundary",
+        )
+        # Either reduce-scatter consumer can publish to the gather plane.
+        attn = "SGLANG_OPT_ERGO_VERIFY_RS_NORM" in extra
+        moe = "SGLANG_OPT_ERGO_VERIFY_MOE_RS_NORM" in extra
+        if moe:
+            check(
+                args.get("enable-shared-experts-attn-tp") is True
+                and env.get("SGLANG_OPT_ERGO_FUSE_FFN_OUT_NORMS") == "1",
+                "SP verify MoE needs the TP-sharded shared expert and fused FFN output",
+            )
+        if "SGLANG_OPT_ERGO_VERIFY_RS_GATHER" in extra:
+            check(attn or moe, "SP verify gather requires a reduce-scatter producer")
     if "SGLANG_OPT_ERGO_SP_FP32_MOE_BLEND" in extra:
         check(
             args["dtype"] == "bfloat16"
