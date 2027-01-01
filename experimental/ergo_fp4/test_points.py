@@ -153,6 +153,36 @@ class RecipeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     resolve(IX, point, patch, "0" * 40)
 
+    def test_sp_prefill_bm128_rows(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c76fccolo"
+        flag = "SGLANG_OPT_ERGO_SP_PREFILL_BM128_ROWS"
+        patch = copy.deepcopy(points[key])
+        control = resolve(IX, key, patch, "0" * 40)
+        for rows in ("112,128,160,192,224", "112,128,144,160,176,192,208,224"):
+            patch["env"][flag] = rows
+            trial = resolve(IX, key, patch, "0" * 40)
+            expected = copy.deepcopy(control["official"])
+            expected["roles"]["agg"]["env"][flag] = rows
+            self.assertEqual(trial["official"], expected)
+            self.assertEqual(trial["example_argv"], control["example_argv"])
+            self.assertEqual(trial["golden_acceptance_length"], "4.07")
+            self.assertNotEqual(
+                trial["client_env"]["RECIPE_FINGERPRINT"], control["client_env"]["RECIPE_FINGERPRINT"]
+            )
+            for mode in ("agentx", "native"):
+                self.assertEqual(mode_env(dict(trial, ergo_mode=mode), mode, "192.0.2.1")[flag], rows)
+
+        for invalid in ("", "96", "240", "128,128", "160,128", "144", "128,144", None):
+            with self.subTest(rows=invalid), self.assertRaisesRegex(ValueError, "SP BM128"):
+                patch["env"][flag] = invalid
+                resolve(IX, key, patch, "0" * 40)
+        for name in ("tp8c64spgrepcolo", "tp8c32peershort"):
+            bad = copy.deepcopy(points[name])
+            bad["env"][flag] = "112,128"
+            with self.subTest(point=name), self.assertRaisesRegex(ValueError, "SP BM128"):
+                resolve(IX, name, bad, "0" * 40)
+
     def test_sp_threshold_keeps_replicated_rows_below_boundary(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         key = "tp8c64spgrepcolo"

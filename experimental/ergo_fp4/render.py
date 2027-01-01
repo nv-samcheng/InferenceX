@@ -95,6 +95,7 @@ ENV = {
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
     "SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV",
     "SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR",
+    "SGLANG_OPT_ERGO_SP_PREFILL_BM128_ROWS",
     "SGLANG_OPT_ERGO_TOP_P_SM103_PLAN",
     "SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS",
 }
@@ -146,6 +147,30 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
         check(
             "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS" not in patch,
             "custom SP threshold requires an SP graph",
+        )
+    tile_key = "SGLANG_OPT_ERGO_SP_PREFILL_BM128_ROWS"
+    if tile_key in patch:
+        check(
+            patch.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1"
+            and args.get("expert-parallel-size") == 8
+            and args.get("speculative-dspark-block-size") == 7
+            and args["dtype"] == "bfloat16"
+            and env.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL") == "1"
+            and env.get("SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK") == "3840"
+            and "DG_MEGA_MOE_TILES" not in env,
+            "SP BM128 requires the TP8 EP8 DS7 SP graph recipe with automatic tiles",
+        )
+        # The selector uses physical rows per rank. The full measured allowlist
+        # also works on sparse grids, which may omit intermediate widths.
+        measured = [str(m) for m in range(112, 225, 16)]
+        available = {str((n + 7) // 8) for n in buckets if n >= int(sp_min)}
+        value = env.get(tile_key)
+        requested = value.split(",") if isinstance(value, str) else []
+        check(
+            requested == [m for m in measured if m in requested]
+            and bool(available.intersection(requested))
+            and (requested == measured or set(requested) <= available),
+            "SP BM128 rows must select measured widths active on the SP prefill grid",
         )
     decode = args.get("cuda-graph-bs-decode")
     if decode is not None:
