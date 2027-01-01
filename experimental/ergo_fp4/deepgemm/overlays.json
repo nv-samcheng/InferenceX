@@ -1,0 +1,15 @@
+{
+  "split-hints-e320": {
+    "requires": {
+      "SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M": "19",
+      "SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK": "3840",
+      "SGLANG_OPT_ERGO_EP8_REPLICAS": "8"
+    },
+    "files": {
+      "include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh": {
+        "original": "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e",
+        "installed": "910ff484de8db08a79d86ee9c7bfb095dde655919004127fb0dbe5b01dbddf53"
+      }
+    }
+  }
+}

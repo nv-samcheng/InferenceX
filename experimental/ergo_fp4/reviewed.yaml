@@ -1,0 +1,9 @@
+# Additional serving overrides admitted after review, beyond the built-in sets in render.py.
+# Each entry maps a key to the list of admitted values, or to "any". Use null to admit removal.
+# Settings that define precision, model identity, topology or acceptance are always refused.
+args: {}
+env: {}
+# Built-in combination rules (replicas, persistent-experts, features, prefill-graphs) that
+# reviewed runtime code replaces. A rule is lifted for recipes that set one of its triggers,
+# written as rule: {setting: [values]}.
+superseded: {}

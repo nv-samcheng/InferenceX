@@ -1,6 +1,6 @@
 # Compare Ergo FP4 AgentX scores with MI355X
 
-Run from the InferenceX checkout using Python 3.11. Set `SCORES` to a directory of official InferenceX `*_concN.json` aggregates and `BASE` to one unmodified SGLang aggregate per concurrency. Keep pilot scores in a separate directory.
+Run from the InferenceX checkout using Python 3.11. Set `SCORES` to a directory of official InferenceX `*_concN.json` aggregates and `BASE` to one unmodified SGLang aggregate per MI355X concurrency. Keep pilot scores in a separate directory.
 
 ```bash
 controls=()
@@ -11,30 +11,30 @@ done
 python3.11 -B experimental/ergo_fp4/compare.py "${controls[@]}" --require-all --uplift-percent 50 "${SCORES:?}"/*_conc*.json > "$SCORES/comparison.json"
 ```
 
-Omit the baseline arguments for a numerical comparison against MI355X alone. If supplied, baselines must be unique at each concurrency and cover every measured concurrency. Each run includes its score SHA-256, GPU count, parallelism, four checks per level and improvements against the references. Positive improvement means higher rates or lower TTFT. Exact decimals are JSON strings.
+Omit the baseline arguments for a numerical comparison against MI355X alone. Every run is compared with all six MI355X targets. Repeat `--target N` to restrict the comparison. If baselines are supplied, each must be an unmodified run at one MI355X concurrency, unique at that concurrency, and together they must cover every compared target. Each run includes its score SHA-256, client concurrency, GPU count and parallelism. Under `targets`, each MI355X row has four checks per level and improvements against that row and its stock control. Positive improvement means higher rates or lower TTFT. Exact decimals are JSON strings.
 
-The `levels` table reports **independent coverage out of six**. Multiple successes at one concurrency count once per level. `--uplift-percent` selects 0 (default), 30 or 50 for the top-level `uncovered` field and `--require-all` exit status. Incomplete coverage with that flag exits 1 after writing the report.
+The `levels` table reports **independent coverage out of six**. Multiple successes for one target count once per level, and one run may cover several targets. `best_per_target` names the run with the highest level and then the largest minimum proportional headroom over that level's four gates. It is a reporting aid. `--uplift-percent` selects 0 (default), 30 or 50 for the top-level `uncovered` field and `--require-all` exit status. Incomplete coverage with that flag exits 1 after writing the report.
 
 ## What counts as a numerical match
 
-One GB300 run must meet all four conditions at the same concurrency as the MI355X row. Different parallelism configurations are allowed. No metric is transferred between runs. The per-GPU denominator must include all GPUs serving the run, including any dedicated draft, prefill or decode GPUs. The script checks reported role counts and the independently rounded total and per-GPU fields. Confirm the reported counts against the deployment separately.
+One GB300 run must meet all four conditions of an MI355X row. The run may use a different client concurrency and a different parallelism configuration. No metric is transferred between runs. The per-GPU denominator must include all GPUs serving the run, including any dedicated draft, prefill or decode GPUs. The script checks reported role counts and the independently rounded total and per-GPU fields. The AgentX scorer in this checkout divides both rates by the sum of prefill and decode GPUs. The public dashboard divides the output rate of disaggregated rows by decode GPUs only, so a score carrying that convention is rejected. Confirm the reported counts against the deployment separately.
 
 ## First deployment and replication
 
-These are the primary V2 experiments selected before the first deployment. All six use TP8, EP8, PP1, DSpark block 7 and the corresponding golden acceptance length of 4.07. The [full catalogue and controls](README.md#point-selection) include diagnostic and alternate configurations. An entry in this table makes no performance claim.
+These are the primary experiments selected before the first deployment. All six use TP8, EP8, PP1 and eight serving GPUs. An entry in this table makes no performance claim.
 
-| Clients | Primary point | Serving GPUs | Reserved GPUs | Additional client-only hosts |
-| ---: | --- | ---: | ---: | ---: |
-| 1 | `tp8c1stkpre` | 8 | 8 | 0 |
-| 4 | `tp8c4pe` | 8 | 8 | 0 |
-| 8 | `tp8c8pepre` | 8 | 8 | 0 |
-| 16 | `tp8c16pgivshortpre` | 8 | 8 | 0 |
-| 32 | `tp8c32peerswarshort` | 8 | 12 | 1 |
-| 64 | `tp8c64wideswarshortpre` | 8 | 12 | 1 |
+| MI355X target | Clients | Primary point | Alternate | DSpark block | Golden AL | Reserved GPUs |
+| ---: | ---: | --- | --- | ---: | ---: | ---: |
+| 1 | 1 | `tp8c1pecoal` | `tp8c1pepre` | 7 | 4.07 | 8 |
+| 4 | 4 | `tp8c4pehosttallsix` | | 6 | 3.96 | 8 |
+| 8 | 10 | `tp8c10xorsplit` | `tp8c9xorsplit` | 7 | 4.07 | 8 |
+| 16 | 20 | `tp8c20xorsplit` | `tp8c17xorsplit` | 7 | 4.07 | 8 |
+| 32 | 36 | `tp8c36peerspg` | `tp8c32peerspg` | 7 | 4.07 | 12 |
+| 64 | 64 | `tp8c64spgrep` | | 7 | 4.07 | 12 |
 
-The two serving hosts each run four model ranks. At 32 and 64 clients the load generator runs on the CPU of a third host that reserves four GPUs. Check placement, server logs and device use to establish that these four GPUs perform no inference before accepting eight as the denominator. Report the full allocation alongside the serving count.
+Preserve all trials, including failed ones. Identify any alternate selected after observing results. Lock one full recipe fingerprint and the three source revisions for each selected point, then repeat the [clean build](SOURCE_BUILD.md), timed deployment and native validation from a new directory. Retain both trial records and count only levels reached on both runs for the same MI355X target.
 
-Preserve all trials, including failed primaries. Identify any alternate selected after observing results. Lock one full recipe fingerprint and the three source revisions for each selected point, then repeat the [clean build](SOURCE_BUILD.md), timed deployment and native validation from a new directory. Retain both trial records and count only levels reached on both runs. Report C1 and C4 request counts because small changes to idle intervals can affect the number of completed turns.
+Each serving host runs four model ranks. When the load generator runs on the CPU of an additional host, that host reserves four GPUs. Check placement, server logs and device use to establish that these four GPUs perform no inference before excluding them from the denominator. Report the full allocation alongside the serving count, and report request counts and drain cancellations for every run.
 
 ## Numerical thresholds
 
@@ -71,3 +71,13 @@ The scorer rounds latency to five decimal places in seconds. Its separate `laten
 ## Qualification
 
 Numerical matches alone cannot establish a win. Verify the tested commits, clean rebuild and replay from fresh clones, precision of both models, 3,600-second AgentX profiling window, matching golden acceptance curve and official request validation. Check native SPEED-Bench acceptance and GSM8K for the same deployment, plus GPQA Diamond when applicable. See [quality checks](quality/QUALITY.md). Use the AgentX phase records to verify the profiling window. Idle time and drain can change the successful request span.
+
+[qualify.py](qualify.py) performs these checks on collected run directories. `timed RUN` verifies the exit codes, client checksums, the 3,600-second send window, the requested concurrency over all 393 traces, the golden acceptance length, the official validator and the GPU denominator, and recomputes the score from the raw export. It reports drain cancellations, tail latencies and the acceptance length realized by the engine counters. `pair TIMED NATIVE` adds the native gates and the deployment match.
+
+```bash
+export PYTHONPATH="$PWD/inferencex-e2e"
+python3.11 -B experimental/ergo_fp4/qualify.py pair "$TIMED_RUN" "$NATIVE_RUN"
+python3.11 -B experimental/ergo_fp4/qualify.py report "$SELECTION" --revision "$IX_SHA" "${controls[@]}"
+```
+
+`SELECTION` is a JSON list with one entry per locked point, such as `[{"targets": [16], "first": ["a/timed", "a/native"], "reproduction": ["b/timed", "b/native"]}]`. Paths are relative to that file. A level counts only when both independent deployments of the same commits and recipe reach it against the same target. Inspect any entries under `review` before reporting.

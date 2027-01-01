@@ -117,12 +117,100 @@ def supply_extensions(site: Path) -> dict[str, str]:
     return result
 
 
+def apply_diff(original: str, hunks: list[tuple[int, list[str], list[str]]]) -> str:
+    """Apply unified-diff hunks at their exact positions."""
+    lines = original.splitlines(keepends=True)
+    result: list[str] = []
+    cursor = 0
+    for start, old, new in hunks:
+        at = start - 1 if old else start
+        if at < cursor or lines[at : at + len(old)] != old:
+            raise ValueError(f"DeepGEMM hunk at line {start} does not apply")
+        result += lines[cursor:at] + new
+        cursor = at + len(old)
+    return "".join(result + lines[cursor:])
+
+
+def parse_diff(text: str) -> dict[str, list[tuple[int, list[str], list[str]]]]:
+    files: dict[str, list[tuple[int, list[str], list[str]]]] = {}
+    lines = text.splitlines(keepends=True)
+    current = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("--- ") and lines[i + 1].startswith("+++ "):
+            old, new = (s[4:].split("\t")[0].strip() for s in lines[i : i + 2])
+            name = (old if new == "/dev/null" else new).removeprefix("a/").removeprefix("b/")
+            if name.startswith("/") or ".." in name.split("/") or new == "/dev/null":
+                raise ValueError(f"Unsupported DeepGEMM path {name}")
+            current = files.setdefault(name, [])
+            i += 2
+            continue
+        match = re.match(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", line)
+        i += 1
+        if not match:
+            continue
+        if current is None:
+            raise ValueError("Hunk before file header")
+        left, right = (int(n) if n is not None else 1 for n in match.group(2, 3))
+        old_lines: list[str] = []
+        new_lines: list[str] = []
+        while left or right:
+            tag, body = lines[i][:1], lines[i][1:]
+            i += 1
+            if i < len(lines) and lines[i].startswith("\\"):
+                body = body.rstrip("\n")
+                i += 1
+            if tag not in (" ", "-", "+"):
+                raise ValueError("Malformed DeepGEMM hunk")
+            if tag != "+":
+                old_lines.append(body)
+                left -= 1
+            if tag != "-":
+                new_lines.append(body)
+                right -= 1
+        current.append((int(match[1]), old_lines, new_lines))
+    return files
+
+
+def overlay_deepgemm(output: Path, overlay: dict, source: Path = Path("/dg/deep_gemm")) -> dict:
+    """Patch a private copy of the image's DeepGEMM between pinned file digests."""
+    files = parse_diff(overlay["diff"])
+    if set(files) != set(overlay["files"]):
+        raise ValueError("DeepGEMM diff and pinned files disagree")
+    target = output / "dg" / "deep_gemm"
+    shutil.copytree(source, target)
+    for path in [target, *target.rglob("*")]:
+        if not path.is_symlink():
+            path.chmod(path.stat().st_mode | 0o200)
+    for name, hunks in files.items():
+        pins = overlay["files"][name]
+        path = target / name
+        before = digest(path) if path.exists() else None
+        if before != pins["original"]:
+            raise ValueError(f"DeepGEMM source mismatch for {name}")
+        text = path.read_bytes().decode() if before else ""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(apply_diff(text, hunks).encode())
+        if digest(path) != pins["installed"]:
+            raise ValueError(f"Unexpected DeepGEMM output for {name}")
+    return {"name": overlay["name"], "files": overlay["files"]}
+
+
+def selected_overlay(config: Path | None, role: str) -> dict | None:
+    if config is None:
+        return None
+    return json.loads(config.read_bytes())["official"].get("ergo_deepgemm", {}).get(role)
+
+
 def main() -> None:
     # Wheel ZIP entries include permissions of generated files.
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--config", type=Path, help="Rendered reference of this deployment")
+    parser.add_argument("--role", default="agg")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True)
@@ -138,6 +226,23 @@ def main() -> None:
         "SGL_NVIDIA_MEGA_COMMIT": manifest["sgl-nvidia-mega"]["commit"],
         "SGLANG_CACHE_DIR": str(output / "cache"),
     }
+    overlay = selected_overlay(args.config, args.role)
+    deepgemm = None
+    if overlay is not None:
+        if "SGLANG_DG_CACHE_DIR" in os.environ:
+            raise ValueError("Unexpected DeepGEMM cache override")
+        deepgemm = overlay_deepgemm(output, overlay)
+        updates.update(
+            PYTHONPATH=f"{site}:{output / 'dg'}",
+            DG_JIT_CACHE_DIR=str(output / "cache" / "deep_gemm"),
+        )
+        module = subprocess.check_output(
+            [sys.executable, "-B", "-c", "import torch\nimport deep_gemm\nprint(deep_gemm.__file__)"],
+            env={**os.environ, **updates},
+            text=True,
+        ).splitlines()[-1]
+        if Path(module).resolve(strict=True).parent != output / "dg" / "deep_gemm":
+            raise RuntimeError("DeepGEMM resolved outside the private build")
     check = subprocess.check_output(
         [
             sys.executable,
@@ -168,6 +273,8 @@ print(json.dumps({m.__name__: m.__file__ for m in (sglang, sgl_nvidia_mega, ergo
         "imports": imports,
         "build_script_sha256": digest(Path(__file__)),
     }
+    if deepgemm is not None:
+        receipt["deepgemm"] = deepgemm
     (output / "build.json").write_text(json.dumps(receipt, indent=2) + "\n")
     (output / "env.sh").write_text(
         "".join(f"export {key}={shlex.quote(value)}\n" for key, value in updates.items())

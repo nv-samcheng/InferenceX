@@ -56,10 +56,34 @@ def plan_for(
     host: str,
     port: str,
     runtime: Runtime,
+    layout: Mapping[str, Any] | None = None,
 ) -> tuple[run.Plan, dict[str, str], list[str]]:
     require(cfg["key"] == point and cfg["ergo_mode"] == "agentx", "point mismatch")
     env = {**base, **cfg["client_env"], **cfg["official"]["benchmark"]["env"]}
     require(env["IS_MULTINODE"] in ("1", "true"), "invalid topology")
+    roles = cfg["official"]["roles"]
+    fleet = cfg["official"].get("ergo_fleet")
+    moved = {"HEAD:30000": f"{host}:{port}"}
+    if fleet:
+        require(layout is not None and port == str(layout["router_port"]), "fleet layout")
+        serving = sum(roles[r]["nodes"] * n for r, n in fleet["workers"].items())
+        topology = {}
+        for role in fleet["workers"]:
+            group = [w for w in layout["workers"] if w["role"] == role]
+            require(len(group) == fleet["workers"][role], "fleet worker count")
+            topology[f"SRT_{role.upper()}_ENDPOINTS"] = ",".join(
+                f"{w['head_ip']}:{w['port']}" for w in group
+            )
+            for w in group:
+                moved[f"W{w['name'].upper()}:30000"] = f"{w['head_ip']}:{w['port']}"
+        moved = {"HEAD:8000": f"{host}:{port}", **moved}
+        if "decode" in roles:
+            topology["INFERENCEX_DECODE_MEMORY_MIB"] = str(
+                920000 * roles["decode"]["nodes"] * fleet["workers"]["decode"]
+            )
+    else:
+        serving = roles["agg"]["nodes"]
+        topology = {"SRT_AGG_ENDPOINTS": f"{host}:{port}"}
     env.update(
         IS_MULTINODE="true",
         RESULT_DIR=str(result),
@@ -67,8 +91,8 @@ def plan_for(
         RESULT_FILENAME=point,
         SRT_FRONTEND_HOST=host,
         SRT_FRONTEND_PORT=port,
-        INFERENCEX_WORKER_MEMORY_MIB=str(920000 * cfg["official"]["roles"]["agg"]["nodes"]),
-        SRT_AGG_ENDPOINTS=f"{host}:{port}",
+        INFERENCEX_WORKER_MEMORY_MIB=str(920000 * serving),
+        **topology,
         TOKENIZER=MODEL_DIR,
         AIPERF_RUNTIME_DIR=str(runtime.root),
         AIPERF_FAILED_REQUEST_THRESHOLD="0.10",
@@ -77,9 +101,10 @@ def plan_for(
     plan = run.Plan.from_env(env)
     require(env["ENABLE_AGENTX_POWER"] == "1" and plan.power == "missing", "power contract")
     gpu_count = _gpu_shape(env)[1]
+    prefix = "fleet" if fleet else f"tp{gpu_count}"
     require(
         gpu_count == cfg["physical_gpus"]
-        and re.fullmatch(f"tp{gpu_count}c{plan.replay.concurrency}[a-z]*", point) is not None,
+        and re.fullmatch(f"{prefix}c{plan.replay.concurrency}[a-z]*", point) is not None,
         "service GPU count/concurrency",
     )
     require(
@@ -98,8 +123,9 @@ def plan_for(
         "benchmark defaults",
     )
     argv = replay_argv(plan.replay, runtime.agentx)
+    pattern = re.compile("|".join(map(re.escape, moved)))
     expected = [str(runtime.agentx)] + [
-        s.replace("HEAD:30000", f"{host}:{port}")
+        pattern.sub(lambda m: moved[m[0]], s)
         .replace("/path/to/Ergo", MODEL_DIR)
         .replace("/output/aiperf_artifacts", str(plan.replay.artifact_dir))
         for s in cfg["example_argv"][1:]
@@ -140,14 +166,17 @@ def main(mode: str) -> int:
     root = Path(os.environ["RUN"])
     result = root / "client"
     runtime = Runtime(Path(os.environ["AX"]))
+    layout = None
+    if "ergo_fleet" in cfg["official"]:
+        layout = json.loads((root / "layout.json").read_text())
     plan, env, argv = plan_for(
-        point, cfg, dict(os.environ), result, os.environ["HEAD"], os.environ["PORT"], runtime
+        point, cfg, dict(os.environ), result, os.environ["HEAD"], os.environ["PORT"], runtime, layout
     )
     # Only the allow-listed clean environment provided by client.sh is present.
     meta = dict(
         point=point,
         job_id=job,
-        template=cfg["patch"]["template"],
+        template=cfg["patch"].get("template", "fleet"),
         reference_sha256=digest(source),
         physical_gpus=cfg["physical_gpus"],
         recipe_fingerprint_source="SHA-256 of standalone SRT configuration and benchmark environment",

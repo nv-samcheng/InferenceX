@@ -48,7 +48,24 @@ def require(ok: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def check_fingerprint(cfg: Json) -> None:
+    recipe = cfg["official"]
+    client = cfg["client_env"].copy()
+    fingerprint = client.pop("RECIPE_FINGERPRINT", None)
+    canonical = json.dumps([recipe, client], sort_keys=True, separators=(",", ":"))
+    require(
+        fingerprint == hashlib.sha256(canonical.encode()).hexdigest(),
+        "recipe fingerprint does not match the serving and benchmark configuration",
+    )
+
+
 def mode_env(cfg: Json, mode: str, head_ip: str) -> dict[str, str]:
+    env = role_env(cfg, mode, head_ip)
+    check_fingerprint(cfg)
+    return env
+
+
+def role_env(cfg: Json, mode: str, head_ip: str) -> dict[str, str]:
     recipe = cfg["official"]
     agg = recipe["roles"]["agg"]
     args = agg["args"]
@@ -89,13 +106,6 @@ def mode_env(cfg: Json, mode: str, head_ip: str) -> dict[str, str]:
             },
             "expected AgentX golden over DSpark block size",
         )
-    client = cfg["client_env"].copy()
-    fingerprint = client.pop("RECIPE_FINGERPRINT", None)
-    canonical = json.dumps([recipe, client], sort_keys=True, separators=(",", ":"))
-    require(
-        fingerprint == hashlib.sha256(canonical.encode()).hexdigest(),
-        "recipe fingerprint does not match the serving and benchmark configuration",
-    )
     return env
 
 
@@ -131,6 +141,22 @@ def build_proof(run: Path, rank: int, revision: str) -> dict[str, str]:
     return {**pins, "site": str(site)}
 
 
+def deepgemm_proof(receipt: Json, overlay: Json | None) -> dict[str, str]:
+    """Environment a rank must launch with when its recipe selects a DeepGEMM overlay."""
+    if overlay is None:
+        require("deepgemm" not in receipt, "unexpected DeepGEMM overlay")
+        return {}
+    require(
+        receipt.get("deepgemm") == {"name": overlay["name"], "files": overlay["files"]},
+        "DeepGEMM overlay mismatch",
+    )
+    site = Path(receipt["imports"]["sglang"]).parents[1]
+    return {
+        "PYTHONPATH": os.pathsep.join((str(site), str(site.parent / "dg"))),
+        "DG_JIT_CACHE_DIR": str(site.parent / "cache" / "deep_gemm"),
+    }
+
+
 def native_limits(env: Mapping[str, str]) -> dict[str, str | None]:
     """Capture only these launch controls. A null value means the key was absent."""
     return {k: env.get(k) for k in NATIVE_LIMIT_KEYS}
@@ -150,12 +176,17 @@ def attest(spec: Json, pid: int) -> Json:
     env = {}
     builds = {}
     limits = {}
+    overlay = {}
     for item in (proc / "environ").read_bytes().split(b"\0"):
         key, _, value = item.partition(b"=")
         name = os.fsdecode(key)
         if spec["mode"] == "native" and name in NATIVE_LIMIT_KEYS:
             require(name not in limits, "duplicate native limit control")
             limits[name] = value.decode()
+        if "deepgemm" in spec:
+            require(name != "SGLANG_DG_CACHE_DIR", "unexpected DeepGEMM cache override")
+            if name in spec["deepgemm"]:
+                overlay[name] = os.fsdecode(value)
         if "build" in spec:
             if name in BUILD_KEYS:
                 builds[name] = os.fsdecode(value)
@@ -166,6 +197,9 @@ def attest(spec: Json, pid: int) -> Json:
     require(builds == spec.get("build", {}), "child import path or source commit mismatch")
     require(env == simulation(spec["env"]), "child simulation configuration mismatch")
     extra = {}
+    require(overlay == spec.get("deepgemm", {}), "child DeepGEMM environment mismatch")
+    if overlay:
+        extra["deepgemm"] = overlay
     if spec["mode"] == "native":
         require(native_limits(limits) == native_limits(spec["env"]), "native limit controls mismatch")
         extra["native_limits"] = native_limits(limits)
@@ -217,6 +251,11 @@ def verify(run: Path, mode: str) -> Json:
                 common_source = receipt["source"]
             require(receipt["source"] == common_source, "server ranks used different sources")
             require(started["build"] == proof == spec["build"], "rank build evidence mismatch")
+            overlay = deepgemm_proof(receipt, cfg["official"].get("ergo_deepgemm", {}).get("agg"))
+            require(
+                overlay == spec.get("deepgemm", {}) == started.get("deepgemm", {}),
+                "DeepGEMM launch evidence mismatch",
+            )
             require(
                 all(spec["infrastructure"][k] == proof[k] for k in BUILD_KEYS),
                 "launch commit does not match build",
@@ -297,6 +336,21 @@ def launch_spec(
     raw = config.read_bytes()
     cfg = json.loads(raw)
     digest = hashlib.sha256(raw).hexdigest()
+    mode_env(cfg, mode, head_ip)
+    return launch_payload(cfg, digest, head_ip, port, rank, model, draft, mode)
+
+
+def launch_payload(
+    cfg: Json,
+    digest: str,
+    head_ip: str,
+    port: int | str,
+    rank: int,
+    model: str,
+    draft: str,
+    mode: str,
+) -> Json:
+    """Build one worker's launch. Callers check the fingerprint of the full reference."""
     recipe = cfg["official"]
     agg = recipe["roles"]["agg"]
     args = agg["args"].copy()
@@ -352,7 +406,7 @@ def launch_spec(
         draft_revision=DRAFT_REVISION,
         argv=argv,
         mode=mode,
-        env=mode_env(cfg, mode, head_ip),
+        env=role_env(cfg, mode, head_ip),
         health_check=recipe["health_check"],
     )
 
@@ -660,6 +714,9 @@ def serve(opt: argparse.Namespace) -> None:
                 "wrong builder",
             )
             spec["build"] = build_proof(run, rank, cfg["infx_revision"])
+            overlay = deepgemm_proof(receipt, cfg["official"].get("ergo_deepgemm", {}).get("agg"))
+            if overlay:
+                spec["deepgemm"] = overlay
         inherited = sorted(
             k for k in env if k.startswith(("SGLANG_", "NCCL_")) and k not in spec["env"]
         )
@@ -739,6 +796,15 @@ if __name__ == "__main__":
             p.add_argument("--head", default="192.0.2.1")
             p.add_argument("--rank", type=int, default=0)
     args = parser.parse_args()
+    if args.action in ("serve", "verify"):
+        reference = json.loads((args.run_dir / "reference.json").read_bytes())
+        if "ergo_fleet" in reference["official"]:
+            import sys
+
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import fleet_server
+
+            serve, verify = fleet_server.serve, fleet_server.verify
     if args.action == "serve":
         serve(args)
     elif args.action == "verify":

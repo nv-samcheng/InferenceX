@@ -39,7 +39,13 @@ def check_result(
 
     before = json.loads((raw / "metrics_before.json").read_text())
     after = json.loads((raw / "metrics_after.json").read_text())
-    require(set(before) == set(after) == {endpoint}, "Unexpected metrics endpoints")
+    endpoints = endpoint.split(",")
+    require(
+        all(endpoints)
+        and len(set(endpoints)) == len(endpoints)
+        and set(before) == set(after) == set(endpoints),
+        "Unexpected metrics endpoints",
+    )
     delta = increase(before, after)
     counts = READERS["sglang"](delta)
     require(counts is not None, "Missing speculative acceptance counters")

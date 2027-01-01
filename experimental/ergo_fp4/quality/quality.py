@@ -9,6 +9,7 @@ import platform
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 IX = proc.REPO_ROOT
 MODEL = "Amazon-FMR/Ergo"
 Json = dict[str, Any]
+COUNTERS = {"num_requests", "generation_tokens", "spec_verify_calls"}
 
 
 def require(condition: bool, detail: str) -> None:
@@ -45,14 +47,110 @@ def read(path: Path) -> Json:
     return json.loads(path.read_text())
 
 
+def fleet_shape(cfg: Json) -> Json:
+    env, roles = cfg["client_env"], cfg["official"]["roles"]
+    counts = cfg["official"]["ergo_fleet"]["workers"]
+    require(
+        set(counts) == set(roles) and set(roles) in ({"agg"}, {"prefill", "decode"}),
+        "fleet roles",
+    )
+    shape: Json = {}
+    gpus = 0
+    depths = set()
+    for name, count in counts.items():
+        args = roles[name]["args"]
+        tp, ep = args["tensor-parallel-size"], args["expert-parallel-size"]
+        prefix = "PREFILL" if name == "agg" else name.upper()
+        require(
+            tp == 4 * roles[name]["nodes"]
+            and env[f"{prefix}_NUM_WORKERS"] == str(count)
+            and env[f"{prefix}_GPUS_PER_WORKER"] == env[f"{prefix}_TP"] == str(tp)
+            and env[f"{prefix}_EP"] == str(ep),
+            f"wrong {name} worker shape",
+        )
+        require(args["served-model-name"] == MODEL, f"wrong {name} model")
+        depths.add(args["speculative-dspark-block-size"])
+        shape[name] = dict(tp=tp, ep=ep, workers=count)
+        gpus += tp * count
+    require(len(depths) == 1, "mixed DSpark depths")
+    require(gpus == cfg["physical_gpus"], "fleet serving GPU count")
+    require(
+        env["DISAGG"] == ("true" if "decode" in shape else "false"),
+        "fleet disaggregation flag",
+    )
+    require(
+        "decode" in shape or env["DECODE_NUM_WORKERS"] == "0",
+        "unexpected decode workers",
+    )
+    return shape
+
+
+def fleet_workers(run: Path, shape: Json) -> dict[str, str]:
+    """Metrics URL of every worker, mapped to its role."""
+    workers = read(run / "layout.json")["workers"]
+    found = {name: sum(w["role"] == name for w in workers) for name in shape}
+    require(
+        found == {n: s["workers"] for n, s in shape.items()}
+        and sum(found.values()) == len(workers),
+        "fleet layout mismatch",
+    )
+    urls = {f"http://{w['head_ip']}:{w['port']}/metrics": w["role"] for w in workers}
+    require(len(urls) == len(workers), "duplicate worker endpoint")
+    return urls
+
+
+def fleet_router(run: Path) -> str:
+    layout = read(run / "layout.json")
+    return f"http://{layout['hosts'][0]}:{layout['router_port']}"
+
+
+def served(before: Json, after: Json, workers: dict[str, str]) -> dict[str, float]:
+    """Requests completed by each generating worker between two scrapes."""
+    require(set(before) == set(after) == set(workers), "missing or extra worker scrape")
+    result = {}
+    for url, role in workers.items():
+        start, end = spec_decode.parse(before[url]), spec_decode.parse(after[url])
+        for family in start.keys() | end.keys():
+            if family.removeprefix("sglang:").removeprefix("sglang_") not in COUNTERS:
+                continue
+            a, b = start.get(family, {}), end.get(family, {})
+            require(
+                a.keys() <= b.keys() and all(b[k] >= a.get(k, 0) for k in b),
+                "counter reset",
+            )
+        delta = spec_decode.increase({url: before[url]}, {url: after[url]})
+        series = delta.get("sglang:num_requests", []) + delta.get("sglang_num_requests", [])
+        kinds = {labels.get("engine_type") for labels, _ in series}
+        require(
+            not kinds & {"prefill", "decode"} if role == "agg" else kinds <= {role},
+            "worker role on metrics",
+        )
+        if role != "prefill":
+            result[url] = sum(value for _, value in series)
+    return result
+
+
+def scrape(workers: dict[str, str]) -> Json:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    snapshot = {}
+    for url in workers:
+        with opener.open(url, timeout=60) as response:
+            snapshot[url] = response.read().decode("utf-8", "replace")
+    return snapshot
+
+
 def plan(reference: Path) -> Json:
     cfg = read(reference)
     env = cfg["client_env"]
-    role = cfg["official"]["roles"]["agg"]
+    roles = cfg["official"]["roles"]
+    role = roles["decode" if "decode" in roles else "agg"]
     args = role["args"]
     require(cfg["ergo_mode"] == "native", "quality requires a native release")
     require(env["MODEL"] == args["served-model-name"] == MODEL, "wrong served model")
-    require(env["FRAMEWORK"] == "sglang" and env["MODEL_PREFIX"] == "ergo", "wrong engine/model")
+    require(
+        env["FRAMEWORK"] == "sglang" and env["MODEL_PREFIX"] == "ergo",
+        "wrong engine/model",
+    )
     require(env["IS_AGENTIC"] == "1" and env["PRECISION"] == "fp4", "wrong benchmark")
     require(env["THINKING_MODE"] == "thinking_on", "wrong thinking mode")
     require(env["SPEC_ALGORITHM"] == "dspark", "wrong draft algorithm")
@@ -63,14 +161,23 @@ def plan(reference: Path) -> Json:
         "AgentX and native acceptance plans disagree",
     )
     tp = args["tensor-parallel-size"]
-    require(
-        tp == args["expert-parallel-size"] == cfg["physical_gpus"] == 4 * role["nodes"],
-        "inconsistent parallelism",
-    )
+    extra: Json = {}
+    if "ergo_fleet" in cfg["official"]:
+        shape = fleet_shape(cfg)
+        # Multi-node eval metadata reports the prefill role's parallelism.
+        first = shape.get("prefill") or shape["agg"]
+        tp = first["tp"]
+        extra = dict(fleet=shape, ep=first["ep"], physical_gpus=cfg["physical_gpus"])
+    else:
+        require(
+            tp == args["expert-parallel-size"] == cfg["physical_gpus"] == 4 * role["nodes"],
+            "inconsistent parallelism",
+        )
     conc = int(env["CONC"])
     require(conc > 0 and env["CONC"] == env["CONC_LIST"], "single eval concurrency required")
     return dict(
         **gate,
+        **extra,
         point=cfg["key"],
         concurrency=conc,
         tp=tp,
@@ -103,9 +210,11 @@ def speed_check(out: Path, target: Json) -> Json:
     for key in ("curve", "draft_tokens", "thinking_mode", "golden_acceptance_length"):
         require(result[key] == target[key], "wrong gate " + key)
     raw = out / "al_gate"
-    counters = spec_decode.increase(
-        read(raw / "metrics_before.json"), read(raw / "metrics_after.json")
-    )
+    before, after = read(raw / "metrics_before.json"), read(raw / "metrics_after.json")
+    if "fleet" in target:
+        done = served(before, after, fleet_workers(out.parents[1], target["fleet"]))
+        require(sum(done.values()) == 80, "fleet completion count")
+    counters = spec_decode.increase(before, after)
     counts = spec_decode.READERS["sglang"](counters)
     require(counts is not None and counts[1] > 0, "no engine verification counters")
     accepted, verified = counts
@@ -144,7 +253,8 @@ def eval_check(out: Path, target: Json) -> Json:
     meta = read(out / "meta_env.json")
     report = read(out / "gpqa_report.json")
     require(
-        meta["conc"] == target["concurrency"] == summary["concurrency"], "wrong eval concurrency"
+        meta["conc"] == target["concurrency"] == summary["concurrency"],
+        "wrong eval concurrency",
     )
     require(
         meta["framework"] == "sglang"
@@ -153,14 +263,28 @@ def eval_check(out: Path, target: Json) -> Json:
         and meta["eval_suite"] == "gsm8k",
         "wrong eval metadata",
     )
-    require(meta["tp"] == meta["ep"] == target["tp"], "wrong eval topology")
+    require(
+        meta["tp"] == target["tp"] and meta["ep"] == target.get("ep", target["tp"]),
+        "wrong eval topology",
+    )
+    for name, spec in target.get("fleet", {}).items():
+        side = "prefill" if name == "agg" else name
+        require(
+            meta[f"{side}_tp"] == spec["tp"]
+            and meta[f"{side}_ep"] == spec["ep"]
+            and meta[f"{side}_num_workers"] == spec["workers"],
+            f"wrong {name} evaluation topology",
+        )
     require(
         meta["recipe_fingerprint"] == target["recipe_fingerprint"]
         and meta["model"] == MODEL
         and summary["lm_eval_ref"] == REF,
         "wrong eval model, recipe or harness revision",
     )
-    require(summary["passed"] is True and summary["validation_rc"] == 0, "official eval failed")
+    require(
+        summary["passed"] is True and summary["validation_rc"] == 0,
+        "official eval failed",
+    )
     lengths = {"gsm8k": 1319}
     if target["gpqa_required"]:
         lengths["gpqa_diamond"] = 396
@@ -179,7 +303,10 @@ def eval_check(out: Path, target: Json) -> Json:
         metrics = raw["results"][name]
         for metric in ["strict-match", "flexible-extract"] if name == "gsm8k" else ["strict-match"]:
             score = metrics["exact_match," + metric]
-            require(type(score) in (int, float) and floor <= score <= 1, f"{name} {metric} failed")
+            require(
+                type(score) in (int, float) and floor <= score <= 1,
+                f"{name} {metric} failed",
+            )
         answer[name] = dict(
             status="pass", score=metrics["exact_match,strict-match"], n=n, floor=floor
         )
@@ -257,6 +384,11 @@ def launch(run: Path, target: Json) -> None:
             child[key] = value
     child.update(TP=str(target["tp"]), IS_MULTINODE="true")
     endpoint, model = child["BASE_URL"], child["MAIN"]
+    workers = fleet_workers(run, target["fleet"]) if "fleet" in target else {}
+    require(
+        not workers or endpoint == fleet_router(run),
+        "native requests must use the router",
+    )
     jobs = {
         "speed": [
             "bash",
@@ -267,6 +399,7 @@ def launch(run: Path, target: Json) -> None:
             child["SPEED_DATASET"],
             str(out / "speed"),
             str(target["draft_tokens"]),
+            *([",".join(workers)] if workers else []),
         ],
         "eval": [
             "bash",
@@ -285,8 +418,13 @@ def launch(run: Path, target: Json) -> None:
     )
     for key, argv in jobs.items():
         print(f"{key} started", flush=True)
+        if workers and key == "eval":
+            save(out / "eval_before.json", scrape(workers))
         start = time.time_ns()
         rc = subprocess.run(argv, env=child, check=False).returncode
+        if workers and key == "eval":
+            time.sleep(5)
+            save(out / "eval_after.json", scrape(workers))
         stages[key] = dict(start_ns=start, end_ns=time.time_ns(), returncode=rc, argv=argv)
         save(out / "stages.json", stages)
         print(f"{key} returned {rc}", flush=True)
@@ -320,6 +458,22 @@ def audit(run: Path) -> Json:
                 verdict.update(eval_check(out / "eval", target))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             errors.append(f"{key}: {exc}")
+    if "fleet" in target:
+        try:
+            workers = fleet_workers(run, target["fleet"])
+            require(
+                stages["speed"]["argv"][4] == stages["eval"]["argv"][2] == fleet_router(run),
+                "router mismatch",
+            )
+            require(
+                stages["speed"]["argv"][8] == ",".join(workers),
+                "worker scrapes mismatch",
+            )
+            done = served(read(out / "eval_before.json"), read(out / "eval_after.json"), workers)
+            verdict["eval_requests_per_worker"] = [done[url] for url in workers if url in done]
+            require(all(done.values()), "evaluation traffic missed a worker")
+        except (ValueError, KeyError, IndexError, OSError) as exc:
+            errors.append(f"fleet: {exc}")
     verdict["errors"] = errors
     if not errors:
         verdict["status"] = "pass"
@@ -329,6 +483,7 @@ def audit(run: Path) -> Json:
             [
                 run / "server-mode.json",
                 run / "reference.json",
+                *([run / "layout.json"] if "fleet" in target else []),
                 *out.rglob("*.json"),
                 *out.rglob("*.jsonl"),
             ]
@@ -359,14 +514,18 @@ def main() -> int:
         save(out / "prepared.json", prepared)
         return 0
     if args.action == "run":
-        require(preflight(run, target) == read(out / "prepared.json"), "preflight inputs changed")
+        require(
+            preflight(run, target) == read(out / "prepared.json"),
+            "preflight inputs changed",
+        )
         launch(run, target)
     verdict = audit(run)
     if args.action == "run":
         save(out / "quality.json", verdict)
     else:
         require(
-            verdict == read(out / "quality.json"), "quality.json differs from recomputed verdict"
+            verdict == read(out / "quality.json"),
+            "quality.json differs from recomputed verdict",
         )
     print(json.dumps(verdict, indent=2))
     return int(verdict["status"] != "pass")

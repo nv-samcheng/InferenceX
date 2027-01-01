@@ -16,7 +16,52 @@ from infx.srt_slurm.synthetic_acceptance import SGLANG_VARIABLES, build_override
 from infx.srt_slurm.variants import deep_merge
 
 MASTER_KEY = "ergo-fp4-gb300-sglang-agentic-dspark"
-POINT = re.compile(r"tp(4|8)c(1|4|8|16|32|64)[a-z]*")
+# Any client concurrency may be compared with any MI355X target.
+POINT = re.compile(r"tp(4|8)c([1-9][0-9]{0,3})[a-z]*")
+GRID = {1, 4, 8, 16, 32, 64}
+HERE = Path(__file__).resolve().parent
+# Precision, model identity, topology and acceptance controls that no review file can admit.
+LOCKED_ARGS = {
+    "context-length",
+    "data-parallel-size",
+    "disaggregation-mode",
+    "dp-size",
+    "enable-dp-attention",
+    "enable-eplb",
+    "enable-fp32-lm-head",
+    "enable-mixed-chunk",
+    "ep",
+    "ep-size",
+    "expert-parallel-size",
+    "init-expert-location",
+    "json-model-override-args",
+    "load-format",
+    "model-path",
+    "pipeline-parallel-size",
+    "pp-size",
+    "random-seed",
+    "served-model-name",
+    "speculative-accept-threshold-acc",
+    "speculative-accept-threshold-single",
+    "speculative-adaptive",
+    "speculative-algorithm",
+    "speculative-draft-load-format",
+    "speculative-draft-model-path",
+    "speculative-draft-model-revision",
+    "speculative-draft-window-size",
+    "speculative-num-draft-tokens",
+    "speculative-num-steps",
+    "tensor-parallel-size",
+    "tp",
+    "tp-size",
+}
+LOCKED_ARG_PATTERN = re.compile(r"dtype|quant|fp8|fp4|int8")
+LOCKED_ENV = re.compile(
+    r"SIMULATE|SIM_BONUS|DTYPE|ACCEPTANCE|PRECISION|REDUCTION_FP32|BF16Q_FP8KV|Q_BF16_STRICT|"
+    r"MAX_NEW_TOKENS_LIMIT|QUANT|FP4_KV|NVFP4|BUILD_COMMIT|MEGA_COMMIT|ALLOW_OVERWRITE|"
+    r"RAGGED_VERIFY|INT8|W4A4|XK_EXTEND|PREFILL_FUSE_FFN_OUT_NORMS|FP8_COMBINE|ADAPTIVE_SPEC|"
+    r"SPEC_ADAPTIVE|DG_CACHE_DIR"
+)
 ARGS = {
     "chunked-prefill-size",
     "cuda-graph-backend-prefill",
@@ -45,6 +90,13 @@ PE8 = {
     "SGLANG_OPT_ERGO_PE_PRUNE_FC2": "1",
     "SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM": "1",
 }
+EP8_REPLICAS = {
+    "SGLANG_OPT_ERGO_EP8_REPLICAS": "8",
+    "SGLANG_OPT_ERGO_EP_REPLICAS_MIN_ROWS": "1",
+    "SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS": "16",
+    "SGLANG_OPT_ERGO_EP8_REPLICAS_XOR": "1",
+    "SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES": "2",
+}
 FEATURES = {
     "SGLANG_ERGO_LONG_TEXT_THREADS": "4",
     "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "4096",
@@ -52,6 +104,8 @@ FEATURES = {
     "SGLANG_LOG_ERGO_NATIVE_LIMITS": "1",
     "SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH": "8",
     "SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1",
+    "SGLANG_OPT_ERGO_PE8_COALESCED": "1",
+    "SGLANG_OPT_ERGO_PE_T16": "1",
     "SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT": "1",
     "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER": "1",
     "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH": "1",
@@ -59,6 +113,7 @@ FEATURES = {
 }
 ENV = {
     *PE8,
+    *EP8_REPLICAS,
     *FEATURES,
     "SGLANG_ERGO_SP_REPLICATED_SHARED",
     "SGLANG_HICACHE_SWA_HOST_RATIO",
@@ -78,11 +133,63 @@ def check(condition: bool, msg: str) -> None:
         raise ValueError(msg)
 
 
+# Built-in combination rules that reviewed runtime code may supersede.
+RULES = {"replicas", "persistent-experts", "features", "prefill-graphs"}
+
+
+def reviewed() -> dict[str, dict[str, Any]]:
+    table = yaml.safe_load((HERE / "reviewed.yaml").read_text()) or {}
+    table = {k: table.get(k) or {} for k in ("args", "env", "superseded")}
+    for rule, triggers in table["superseded"].items():
+        check(rule in RULES, f"unknown rule {rule}")
+        for key in triggers:
+            check(key in table["env"] or key in table["args"], f"unreviewed trigger {key}")
+    for key in table["args"]:
+        check(key not in LOCKED_ARGS and not LOCKED_ARG_PATTERN.search(key), f"locked argument {key}")
+    for key in table["env"]:
+        check(not LOCKED_ENV.search(key), f"locked environment key {key}")
+    return table
+
+
+def admit(overrides: dict[str, Any], builtin: set[str], extra: dict[str, Any], what: str) -> None:
+    for key, value in overrides.items():
+        if key in extra:
+            allowed = extra[key]
+            check(allowed == "any" or value in allowed, f"unreviewed {what} value for {key}")
+        else:
+            check(key in builtin, f"unsupported {what} {key}")
+
+
+def superseded(role: dict[str, Any]) -> set[str]:
+    """Rules lifted for a recipe that enables one of their reviewed triggers."""
+    settings = {**role["args"], **role["env"]}
+    return {
+        rule
+        for rule, triggers in reviewed()["superseded"].items()
+        if any(k in settings and settings[k] in values for k, values in triggers.items())
+    }
+
+
+def deepgemm_overlay(name: str, env: dict[str, str]) -> dict[str, Any]:
+    table = json.loads((HERE / "deepgemm/overlays.json").read_text())
+    check(name in table, f"unknown DeepGEMM overlay {name}")
+    entry = table[name]
+    check(
+        all(env.get(k) == v for k, v in entry["requires"].items()),
+        f"DeepGEMM overlay {name} does not apply to this recipe",
+    )
+    diff = (HERE / f"deepgemm/{name}.patch").read_text()
+    return {"name": name, "files": entry["files"], "diff": diff}
+
+
 def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> None:
     """Check the combinations used by the opt-in two-host recipes."""
     args, env = role["args"], role["env"]
     buckets = args.get("cuda-graph-bs-prefill")
-    if "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch:
+    lifted = superseded(role)
+    if "prefill-graphs" in lifted:
+        pass
+    elif "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch:
         check(
             tp == 8
             and args["moe-a2a-backend"] == "megamoe"
@@ -110,10 +217,49 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     extra = patch.keys() & FEATURES.keys()
     original = {"SGLANG_OPT_ERGO_PE_PRUNE_FC2", "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP"}
     pe = bool(patch.keys() & (PE8.keys() - original))
-    if not (pe or extra):
+    replicas = bool(patch.keys() & EP8_REPLICAS.keys())
+    if "replicas" in lifted:
+        replicas = False
+    if "persistent-experts" in lifted:
+        pe = False
+        extra = extra - {"SGLANG_OPT_ERGO_PE_T16", "SGLANG_OPT_ERGO_PE8_COALESCED"}
+    if "features" in lifted:
+        extra = set()
+    if not (pe or extra or replicas):
         return
     check(tp == 8 and role["nodes"] == 2, "extensions require TP8")
     check(all(patch[k] == FEATURES[k] for k in extra), "unexpected feature setting")
+    if "SGLANG_OPT_ERGO_PE_T16" in extra:
+        check(pe, "T16 requires the persistent expert path")
+    if "SGLANG_OPT_ERGO_PE8_COALESCED" in extra:
+        check(pe, "coalescing requires the persistent expert path")
+    if replicas:
+        # Breakable prefill graphs capture only the inner model. During replay
+        # the outer refresh counter advances without the per-layer route votes.
+        # Keep the largest replay below the default EP8 voting threshold.
+        limit = args.get("cuda-graph-max-bs-prefill")
+        check(
+            args.get("disable-prefill-cuda-graph") is True
+            or (type(limit) is int and 0 < limit < 4096),
+            "EP8 replica voting requires prefill graph buckets below 4096 rows",
+        )
+        check(
+            args.get("chunked-prefill-size", 0) >= 4096,
+            "EP8 replica voting requires prefill chunks of at least 4096 rows",
+        )
+        check(
+            not pe
+            and env.get("SGLANG_OPT_ERGO_PE8_MEGA", "0") == "0"
+            and env.get("SGLANG_OPT_ERGO_PERSISTENT_EXPERTS", "0") == "0",
+            "routed replicas cannot use persistent experts",
+        )
+        check(
+            all(patch.get(k) == v for k, v in EP8_REPLICAS.items())
+            and args["moe-a2a-backend"] == "megamoe"
+            and env.get("SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE") == "1"
+            and env.get("SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR") == "1",
+            "EP8 XOR requires eight slots, step voting and a fused token-major gate",
+        )
     if pe:
         check(all(patch.get(k) == v for k, v in PE8.items()), "incomplete PE8 settings")
         check(
@@ -152,6 +298,7 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     if match is None:
         raise ValueError(point)
     tp, conc = map(int, match.groups())
+    check(conc in GRID or not point.endswith("baseline"), "stock controls stay on the MI355X grid")
     master = yaml.safe_load((ix / "configs/nvidia-master.yaml").read_text())[MASTER_KEY]
     rows = {
         f"tp{row['worker']['tp']}c{row['conc-list'][0]}": row
@@ -163,10 +310,17 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     source = ix / "benchmarks/multi_node/srt-slurm-recipes" / master["srt-recipe-dir"] / filename
     data = yaml.safe_load(source.read_text())
     cfg = deep_merge(data["base"], data[selector])
-    check(set(patch) <= {"template", "env", "args"}, "unknown patch key")
-    check(set(patch.get("args", {})) <= ARGS, "unsupported serving argument")
-    check(set(patch.get("env", {})) <= ENV, "unsupported environment key")
-    role = deep_merge(cfg["roles"]["agg"], {k: v for k, v in patch.items() if k != "template"})
+    check(set(patch) <= {"template", "env", "args", "client", "deepgemm"}, "unknown patch key")
+    extra = reviewed()
+    admit(patch.get("args", {}), ARGS, extra["args"], "serving argument")
+    admit(patch.get("env", {}), ENV, extra["env"], "environment key")
+    role = deep_merge(cfg["roles"]["agg"], {k: patch[k] for k in ("env", "args") if k in patch})
+    if "client" in patch:
+        check(patch["client"] in ("dedicated", "colocated"), "unknown client placement")
+        if patch["client"] == "dedicated":
+            cfg["benchmark"]["placement"] = {"node": "dedicated"}
+        else:
+            cfg["benchmark"].pop("placement", None)
     cfg["roles"]["agg"] = role
     args = role["args"]
     if not args.get("enable-hierarchical-cache") and row["kv-offloading"] == "dram":
@@ -185,6 +339,9 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     )
     check(all(isinstance(v, str) for v in role["env"].values()), "non-string role environment")
     check_extensions(tp, role, patch.get("env", {}))
+    if "deepgemm" in patch:
+        check(not point.endswith("baseline"), "stock controls use the image DeepGEMM")
+        cfg["ergo_deepgemm"] = {"agg": deepgemm_overlay(patch["deepgemm"], role["env"])}
     env = dict(
         MODEL=master["model"],
         MODEL_PREFIX=master["model-prefix"],
@@ -266,6 +423,17 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     )
 
 
+def resolve_point(ix: Path, point: str, revision: str) -> dict[str, Any]:
+    """Resolve a catalogued single-worker or fleet point."""
+    if point.startswith("fleetc"):
+        import fleet_render
+
+        fleets = yaml.safe_load((HERE / "fleet.yaml").read_text()) or {}
+        return fleet_render.resolve(ix, point, fleets[point], revision)
+    points = yaml.safe_load((HERE / "points.yaml").read_text())
+    return resolve(ix, point, points[point], revision)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path, help="InferenceX checkout")
@@ -275,8 +443,7 @@ def main() -> None:
     revision = subprocess.check_output(
         ["git", "-C", str(ns.root), "rev-parse", "HEAD"], text=True
     ).strip()
-    patches = yaml.safe_load(Path(__file__).with_name("points.yaml").read_text())
-    cfg = resolve(ns.root / "inferencex-e2e", ns.point, patches[ns.point], revision)
+    cfg = resolve_point(ns.root / "inferencex-e2e", ns.point, revision)
     ns.output.write_text(json.dumps(cfg, indent=2) + "\n")
 
 

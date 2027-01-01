@@ -8,8 +8,13 @@ export HF_HUB_OFFLINE=1 HF_HUB_CACHE=/hf_hub_cache PYTHONNOUSERSITE=1 PYTHONDONT
 unset PYTHONOPTIMIZE PYTHONSTARTUP
 mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$W/engine/work"
 cd "$W/engine/work"
+role=agg
+if [[ -f "$RELEASE/fleet_server.py" ]]; then
+    role=$(python3 -B "$RELEASE/fleet_server.py" role "$RELEASE/reference/$POINT.json" "$SLURM_PROCID")
+fi
 if [[ "$ERGO_BUILD" == 1 ]]; then
     python3 "$RELEASE/build_server.py" "$RELEASE/server-source" "$W/engine/build" \
+        --config "$RELEASE/reference/$POINT.json" --role "$role" \
         >"$RUN/build-$SLURM_PROCID.log" 2>&1
     source "$W/engine/build/env.sh"
     cp "$W/engine/build/build.json" "$RUN/build-$SLURM_PROCID.json"

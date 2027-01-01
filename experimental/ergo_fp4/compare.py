@@ -17,20 +17,37 @@ class Rates(NamedTuple):
 
 # InferenceX API, Ergo FP4 AgentX, run 50923158855 attempt 1, MI355X vLLM.
 TARGETS = {
-    1: ("450131", Rates(Decimal("502.51256281407035"), Decimal("3559.61895"), Decimal("21.87784"))),
-    4: ("450133", Rates(Decimal("393.70078740157476"), Decimal("4602.2215"), Decimal("31.81338"))),
-    8: ("450135", Rates(Decimal("310.5590062111801"), Decimal("7860.68243"), Decimal("56.08377"))),
+    1: (
+        "450131",
+        Rates(
+            Decimal("502.51256281407035"), Decimal("3559.61895"), Decimal("21.87784")
+        ),
+    ),
+    4: (
+        "450133",
+        Rates(Decimal("393.70078740157476"), Decimal("4602.2215"), Decimal("31.81338")),
+    ),
+    8: (
+        "450135",
+        Rates(Decimal("310.5590062111801"), Decimal("7860.68243"), Decimal("56.08377")),
+    ),
     16: (
         "450130",
-        Rates(Decimal("241.5458937198068"), Decimal("14219.49559"), Decimal("90.05933")),
+        Rates(
+            Decimal("241.5458937198068"), Decimal("14219.49559"), Decimal("90.05933")
+        ),
     ),
     32: (
         "450132",
-        Rates(Decimal("142.2475106685633"), Decimal("28818.56333"), Decimal("167.11056")),
+        Rates(
+            Decimal("142.2475106685633"), Decimal("28818.56333"), Decimal("167.11056")
+        ),
     ),
     64: (
         "450134",
-        Rates(Decimal("59.84440454817475"), Decimal("44119.13515"), Decimal("319.6941")),
+        Rates(
+            Decimal("59.84440454817475"), Decimal("44119.13515"), Decimal("319.6941")
+        ),
     ),
 }
 
@@ -72,8 +89,13 @@ def rates(result: dict[str, Any]) -> Rates:
             raise ValueError(f"expected a positive integer for {key}")
     if result["is_multinode"] or result["disagg"]:
         counts = [result["num_prefill_gpu"], result["num_decode_gpu"]]
-        if any(type(n) is not int or n < 0 for n in counts) or sum(counts) != result["num_gpus"]:
+        if (
+            any(type(n) is not int or n < 0 for n in counts)
+            or sum(counts) != result["num_gpus"]
+        ):
             raise ValueError("GPU count disagrees with prefill and decode roles")
+        if result["disagg"] and min(counts) == 0:
+            raise ValueError("GPU count of a disaggregated run needs both roles")
     metrics = result["request_metrics"]
     itl = positive(metrics["latency"]["full_response_itl"]["p90"])
     # Mirror the dashboard's JS Number reciprocal of serialized full-response ITL.
@@ -84,7 +106,9 @@ def rates(result: dict[str, Any]) -> Rates:
     for kind in ("total", "output"):
         total = positive(metrics["throughput"][kind]["tokens_per_second"])
         per_device = positive(per_gpu[f"{kind}_tput_tps"])
-        # Both official fields are rounded independently to five decimals.
+        # Both official fields are rounded independently to five decimals. The AgentX
+        # scorer divides both by every prefill and decode GPU, unlike the dashboard's
+        # decode-only output rate for disaggregated rows.
         gpus = result["num_gpus"]
         if abs(total - per_device * gpus) > Decimal("0.000005") * (1 + gpus):
             raise ValueError(f"{kind} throughput disagrees with GPU count")
@@ -126,8 +150,6 @@ def load_score(path: Path) -> dict[str, Any]:
     payload = path.read_bytes()
     result = json.loads(payload, parse_float=Decimal)
     measured = rates(result)
-    if result["conc"] not in TARGETS:
-        raise ValueError(f"{path} has no MI355X target at concurrency {result['conc']}")
     latency = result["request_metrics"]["latency"]
     return {
         "score_sha256": hashlib.sha256(payload).hexdigest(),
@@ -160,55 +182,105 @@ def load_score(path: Path) -> dict[str, Any]:
 
 def improvements(run: dict[str, Any], reference: dict[str, Any]) -> dict[str, Decimal]:
     return {
-        **{key: 100 * (value / reference["rates"][key] - 1) for key, value in run["rates"].items()},
+        **{
+            key: 100 * (value / reference["rates"][key] - 1)
+            for key, value in run["rates"].items()
+        },
         "ttft_reduction": 100 * (1 - run["p90_ttft_s"] / reference["p90_ttft_s"]),
     }
 
 
+def margin(conc: int, run: dict[str, Any], level: int) -> Decimal:
+    """Smallest proportional headroom over the four gates of one level."""
+    goal = requirement(conc, level)
+    headroom = [
+        run["rates"][name] / minimum - 1 for name, minimum in goal["rates"].items()
+    ]
+    headroom.append(1 - run["p90_ttft_s"] / goal["ttft_strictly_below_s"])
+    return min(headroom)
+
+
+def rank(conc: int, run: dict[str, Any]) -> tuple[int, Decimal]:
+    level = max(run["targets"][conc]["matched_levels"], default=0)
+    return level, margin(conc, run, level or 1)
+
+
 def compare(
-    paths: list[Path], uplift_percent: int = 0, *, baselines: list[Path] | None = None
+    paths: list[Path],
+    uplift_percent: int = 0,
+    *,
+    baselines: list[Path] | None = None,
+    targets: list[int] | None = None,
 ) -> dict[str, Any]:
     if uplift_percent not in LEVELS.values():
         raise ValueError("expected an uplift percentage of 0, 30 or 50")
-    chosen = next(level for level, percent in LEVELS.items() if percent == uplift_percent)
+    chosen = next(
+        level for level, percent in LEVELS.items() if percent == uplift_percent
+    )
+    selected = sorted(set(targets or TARGETS))
+    if not set(selected) <= TARGETS.keys():
+        raise ValueError(f"MI355X targets are {sorted(TARGETS)}")
     references = {
         c: {"row_id": row, "rates": target._asdict(), "p90_ttft_s": TTFT_SECONDS[c]}
         for c, (row, target) in TARGETS.items()
     }
+    # Each unmodified control stands for the MI355X target at its own concurrency.
     stock = {}
     for path in baselines or []:
         control = load_score(path)
         c = control["conc"]
+        if c not in TARGETS:
+            raise ValueError(f"{path} has no MI355X target at baseline concurrency {c}")
         if c in stock:
             raise ValueError(f"multiple baseline scores at concurrency {c}")
         stock[c] = control
+    if stock and set(selected) - stock.keys():
+        missing = ", ".join(map(str, sorted(set(selected) - stock.keys())))
+        raise ValueError(f"missing baseline at concurrency {missing}")
 
     runs = []
     covered: dict[int, set[int]] = {level: set() for level in LEVELS}
     for path in paths:
         run = load_score(path)
-        c = run["conc"]
-        run["vs_mi355x_pct"] = improvements(run, references[c])
-        if stock:
-            if c not in stock:
-                raise ValueError(f"missing baseline at concurrency {c}")
-            run["vs_baseline_pct"] = improvements(run, stock[c])
-        run["checks"] = {}
-        run["matched_levels"] = []
-        for level in LEVELS:
-            passed = checks(c, Rates(**run["rates"]), run["p90_ttft_s"], level)
-            run["checks"][level] = passed
-            if all(passed.values()):
-                run["matched_levels"].append(level)
-                covered[level].add(c)
-        run["matched_mi355x_concurrency"] = [c] if chosen in run["matched_levels"] else []
+        run["score_file"] = path.name
+        run["targets"] = {}
+        for c in selected:
+            entry: dict[str, Any] = {"vs_mi355x_pct": improvements(run, references[c])}
+            if stock:
+                entry["vs_baseline_pct"] = improvements(run, stock[c])
+            entry["checks"] = {}
+            entry["matched_levels"] = []
+            for level in LEVELS:
+                passed = checks(c, Rates(**run["rates"]), run["p90_ttft_s"], level)
+                entry["checks"][level] = passed
+                if all(passed.values()):
+                    entry["matched_levels"].append(level)
+                    covered[level].add(c)
+            run["targets"][c] = entry
+        run["matched_mi355x_concurrency"] = [
+            c for c in selected if chosen in run["targets"][c]["matched_levels"]
+        ]
         runs.append(run)
+    best = {}
+    for c in selected:
+        if runs:
+            run = max(runs, key=lambda r: rank(c, r))
+            level, headroom = rank(c, run)
+            best[c] = {
+                "score_file": run["score_file"],
+                "score_sha256": run["score_sha256"],
+                "conc": run["conc"],
+                "num_gpus": run["num_gpus"],
+                "level": level,
+                "min_margin_pct": 100 * headroom,
+            }
     return {
         "scope": "Numerical comparison only. Verify full AgentX protocol, builds and quality separately.",
         "uplift_percent": uplift_percent,
         "mi355x": references,
         "sglang_baseline": stock,
         "gb300": runs,
+        "best_per_target": best,
         "levels": {
             level: {
                 "uplift_percent": percent,
@@ -224,10 +296,24 @@ def compare(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Compare official Ergo FP4 AgentX aggregates.")
-    parser.add_argument("scores", nargs="+", type=Path, help="InferenceX *_concN.json score files")
+    parser = argparse.ArgumentParser(
+        description="Compare official Ergo FP4 AgentX aggregates with every MI355X target."
+    )
     parser.add_argument(
-        "--baseline", action="append", type=Path, help="repeat once per concurrency"
+        "scores", nargs="+", type=Path, help="InferenceX *_concN.json score files"
+    )
+    parser.add_argument(
+        "--baseline",
+        action="append",
+        type=Path,
+        help="repeat once per MI355X target concurrency",
+    )
+    parser.add_argument(
+        "--target",
+        action="append",
+        type=int,
+        choices=tuple(TARGETS),
+        help="restrict the comparison to this MI355X concurrency (repeatable, default all)",
     )
     parser.add_argument(
         "--require-all", action="store_true", help="exit 1 if a target is uncovered"
@@ -241,7 +327,12 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
-        report = compare(args.scores, args.uplift_percent, baselines=args.baseline)
+        report = compare(
+            args.scores,
+            args.uplift_percent,
+            baselines=args.baseline,
+            targets=args.target,
+        )
     except (OSError, KeyError, ValueError, TypeError, ArithmeticError) as exc:
         parser.error(str(exc))
     print(json.dumps(report, default=str, allow_nan=False, indent=2))

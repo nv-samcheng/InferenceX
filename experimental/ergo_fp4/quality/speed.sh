@@ -2,8 +2,8 @@
 set -eo pipefail
 umask 077
 
-if [[ $# != 6 ]]; then
-    echo "Usage: bash speed.sh IX_ROOT MAIN_MODEL_PATH BASE_URL SPEED_DATASET OUT_DIR BLOCK_SIZE" >&2
+if [[ $# != 6 && $# != 7 ]]; then
+    echo "Usage: bash speed.sh IX_ROOT MAIN_MODEL_PATH BASE_URL SPEED_DATASET OUT_DIR BLOCK_SIZE [METRICS_URLS]" >&2
     exit 2
 fi
 ix="$(realpath -e "$1")"
@@ -13,6 +13,8 @@ base_url="$3"
 dataset="$(realpath -e "$4")"
 output="$(realpath -m "$5")"
 block_size="$6"
+# A routed fleet sends requests to BASE_URL and reads counters from every worker.
+metrics_urls="${7:-$base_url/metrics}"
 check_env_vars VIRTUAL_ENV ix model base_url dataset output block_size
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,7 +30,7 @@ exec env -i "${mask[@]}" PATH="$runtime/venv/bin:/usr/bin:/bin" HOME="$output" L
     PYTHONPATH="$ix" PYTHONDONTWRITEBYTECODE=1 PYTHONSAFEPATH=1 PYTHONUNBUFFERED=1 \
     HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HOME="$output/hf" \
     AIPERF_RUNTIME_DIR="$runtime" AIPERF_DATASET_MMAP_CACHE_DIR="$output/mmap" \
-    AIPERF_SERVER_URL="$base_url" AIPERF_SERVER_METRICS_URLS="$base_url/metrics" \
+    AIPERF_SERVER_URL="$base_url" AIPERF_SERVER_METRICS_URLS="$metrics_urls" \
     AL_GATE=true AL_GATE_TIMEOUT_S=1800 AL_GATE_DRAFT_TOKENS="$block_size" \
     AL_GATE_DATASET="$dataset" AL_GATE_OUTPUT_DIR="$output" RESULT_FILENAME=speed \
     THINKING_MODE=thinking_on MODEL="$model" SERVED_MODEL_NAME=Amazon-FMR/Ergo FRAMEWORK=sglang \

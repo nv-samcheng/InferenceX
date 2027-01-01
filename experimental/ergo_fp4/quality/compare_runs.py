@@ -69,7 +69,31 @@ def build_identity(build: Json, revision: str) -> Json:
         "rust_from_image",
         "build_script_sha256",
     )
-    return {key: build[key] for key in fields}
+    identity = {key: build[key] for key in fields}
+    if "deepgemm" in build:
+        identity["deepgemm"] = build["deepgemm"]
+    return identity
+
+
+def fleet_identity(run: Path, cfg: Json, job: str) -> list[Json]:
+    """Launch records with placement-specific addresses replaced by their positions."""
+    layout = read(run / "layout.json")
+    names = {ip: f"HOST{i}" for i, ip in enumerate(layout["ips"])}
+    pattern = re.compile(r"(?<![0-9.])(" + "|".join(map(re.escape, names)) + r")(?![0-9])")
+
+    def neutral(value: Any) -> Any:
+        return json.loads(pattern.sub(lambda m: names[m[0]], json.dumps(value)))
+
+    records = []
+    for i in range(cfg["physical_gpus"] // 4):
+        rank = read(run / f"server-rank{i}.json")
+        require(rank["slurm_job_id"] == job, "server job identity mismatch")
+        record = stable(rank)
+        record.update(worker=rank["worker"], store=rank.get("store", {}))
+        records.append(neutral(record))
+    router = read(run / "router.json")
+    records.append(neutral(dict(router=router["argv"], sha256=router["sha256"])))
+    return records
 
 
 def compare(timed: Path, native: Path) -> Json:
@@ -106,9 +130,36 @@ def compare(timed: Path, native: Path) -> Json:
     require(jobs[0] != jobs[1], "independent launches required")
     rank_hashes = []
     builds = []
+    if "ergo_fleet" in cfg["official"]:
+        a, b = (
+            fleet_identity(run, cfg, job) for run, job in zip((timed, native), jobs, strict=True)
+        )
+        require(a == b, "fleet workers or router differ")
+        rank_hashes = [
+            hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest() for r in a
+        ]
+        # Roles may select different DeepGEMM overlays, so compare each position across runs.
+        for i in range(cfg["physical_gpus"] // 4):
+            pair = [
+                build_identity(read(run / f"build-{i}.json"), cfg["infx_revision"])
+                for run in (timed, native)
+            ]
+            require(pair[0] == pair[1], "rebuild artifacts differ")
+            builds.append({k: v for k, v in pair[0].items() if k != "deepgemm"})
+        require(all(item == builds[0] for item in builds), "rebuild artifacts differ")
+        return dict(
+            jobs=jobs,
+            rank_sha256=rank_hashes,
+            matched=True,
+            recipe_fingerprint=cfg["client_env"]["RECIPE_FINGERPRINT"],
+            build=builds[0],
+        )
     for i in range(cfg["official"]["roles"]["agg"]["nodes"]):
         ranks = [read(run / f"server-rank{i}.json") for run in (timed, native)]
-        require([rank["slurm_job_id"] for rank in ranks] == jobs, "server job identity mismatch")
+        require(
+            [rank["slurm_job_id"] for rank in ranks] == jobs,
+            "server job identity mismatch",
+        )
         a, b = map(stable, ranks)
         require(a == b, f"rank {i} differs")
         rank_hashes.append(hashlib.sha256(json.dumps(a, sort_keys=True).encode()).hexdigest())

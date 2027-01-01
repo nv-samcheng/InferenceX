@@ -14,7 +14,7 @@ umask 077
 export SRC="$PWD"
 [[ $IX_SHA =~ ^[0-9a-f]{40}$ ]]
 export IX_SHA
-branch=ergo-fp4-gb300-36h-v3
+branch=ergo-fp4-gb300-xc
 git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
     https://github.com/nv-samcheng/InferenceX.git InferenceX
 export IX="$SRC/InferenceX"
@@ -82,18 +82,19 @@ Keep this manifest with the [job records](RUN_ON_SLURM.md).
 before starting the target and draft. To check a build separately, run the same
 commands inside the pinned ARM64 image with a read-only release directory
 `RELEASE`, node-local scratch directory `W`, shared output directory `RUN`
-and node rank `SLURM_PROCID`. Use a new scratch directory per launch.
+node rank `SLURM_PROCID` and release key `POINT`. Use a new scratch directory per launch.
 
 ```bash
 set -eo pipefail
 source "$RELEASE/check_env.sh"
-check_env_vars W RUN RELEASE SLURM_PROCID
+check_env_vars W RUN RELEASE POINT SLURM_PROCID
 export HOME="$W/engine/home" TMPDIR="$W/engine/tmp" XDG_CACHE_HOME="$W/engine/cache"
 export HF_HUB_OFFLINE=1 HF_HUB_CACHE=/hf_hub_cache PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 TZ=UTC
 unset PYTHONOPTIMIZE PYTHONSTARTUP
 mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$W/engine/work"
 cd "$W/engine/work"
 python3 "$RELEASE/build_server.py" "$RELEASE/server-source" "$W/engine/build" \
+    --config "$RELEASE/reference/$POINT.json" \
     >"$RUN/build-$SLURM_PROCID.log" 2>&1
 source "$W/engine/build/env.sh"
 cp "$W/engine/build/build.json" "$RUN/build-$SLURM_PROCID.json"
@@ -110,3 +111,9 @@ kernels when warming up. Review each `build-*.json` for the source commits, whee
 hashes, Rust extension hashes and the paths of the loaded modules. The package
 version reported by the offline build can be `0.0.0` because the archive omits
 Git metadata. Identify the deployment by the full revisions and file hashes.
+
+When the recipe selects a DeepGEMM overlay, the build copies `/dg/deep_gemm` into the
+private build directory, checks each touched file against its pinned original digest,
+applies the embedded patch and checks the result against the pinned installed digest.
+The server then imports that copy with a private JIT cache. `build-*.json` records the
+overlay under `deepgemm`, and `server.py verify` confirms that every rank launched with it.

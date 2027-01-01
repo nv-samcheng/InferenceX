@@ -10,9 +10,9 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-import yaml
+from fleet_render import POINT as FLEET_POINT
 from pack_server import load_pins
-from render import POINT, resolve
+from render import POINT, resolve_point
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -42,7 +42,8 @@ def read_checksums(path: Path, names: set[str]) -> dict[str, str]:
 def prepare(
     point: str, mode: str, source: Path, client: Path, traces: Path, destination: Path
 ) -> None:
-    if not POINT.fullmatch(point):
+    fleet = FLEET_POINT.fullmatch(point) is not None
+    if not (fleet or POINT.fullmatch(point)):
         raise ValueError(f"unknown point {point}")
     revision = git("rev-parse", "HEAD")
     if git("status", "--porcelain", "--untracked-files=normal"):
@@ -64,8 +65,7 @@ def prepare(
     if runtime["installed.txt"] != digest(HERE / "requirements-client.txt"):
         raise ValueError("client runtime did not use pinned dependencies")
     read_checksums(traces, {"weka-processed.tar", "weka-resolved.tar"})
-    points = yaml.safe_load((HERE / "points.yaml").read_text())
-    config = resolve(ROOT / "inferencex-e2e", point, points[point], revision)
+    config = resolve_point(ROOT / "inferencex-e2e", point, revision)
     config["ergo_mode"] = mode
     key = point + ("final" if mode == "agentx" else "quality")
     config["key"] = key
@@ -82,6 +82,12 @@ def prepare(
         "build_server.py",
     ):
         shutil.copyfile(HERE / name, release / name)
+    if fleet:
+        shutil.copyfile(HERE / "fleet_server.py", release / "fleet_server.py")
+        for file in sorted((HERE / "fleet").rglob("*.py")):
+            target = release / file.relative_to(HERE)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, target)
     if mode == "native":
         (release / "quality").mkdir()
         for file in sorted((HERE / "quality").iterdir()):
@@ -126,7 +132,12 @@ def prepare(
     )
     print(
         json.dumps(
-            dict(point=key, nodes=config["nodes"], revision=revision, manifest=digest(checks))
+            dict(
+                point=key,
+                nodes=config["nodes"],
+                revision=revision,
+                manifest=digest(checks),
+            )
         )
     )
 
@@ -134,7 +145,7 @@ def prepare(
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("point", help="Key in points.yaml")
+    parser.add_argument("point", help="Key in points.yaml or fleet.yaml")
     parser.add_argument("mode", choices=["agentx", "native"])
     parser.add_argument("source", type=Path, help="Output of pack_server.py")
     parser.add_argument("client", type=Path, help="runtime.sha256 from build_client.py")

@@ -8,13 +8,17 @@ The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution
 
 ## Point selection
 
-Use the same number of simultaneous **AgentX clients** as the reference row. The server can admit a different number of requests. For every point, TP and EP both equal the number of serving GPUs. The target, draft, prefill and decode all use that same group. A separate CPU client occupies another four-GPU host at some points. Those four reserved GPUs do no inference. Check `physical_gpus`, `allocated_gpus`, rank placement and the scorer denominator before comparing results.
+The number of simultaneous **AgentX clients** is the integer after `c` in the point key and may differ from the concurrency of the MI355X row it is compared with. The server can admit a different number of requests. When moving a recipe to another client count, resize `max-running-requests`, `cuda-graph-max-bs-decode` and the NVLink gather buffers together. The optional key `client: dedicated` or `client: colocated` overrides the template's client placement. For every point in `points.yaml`, TP and EP both equal the number of serving GPUs. The target, draft, prefill and decode all use that same group. A separate CPU client occupies another four-GPU host at some points. Those four reserved GPUs do no inference. Check `physical_gpus`, `allocated_gpus`, rank placement and the scorer denominator before comparing results.
+
+[reviewed.yaml](reviewed.yaml) lists further serving arguments and environment settings admitted after review, each with its admitted values. Its `superseded` section names built-in combination rules that reviewed runtime code replaces when a listed setting is enabled. The renderer refuses settings that control precision, model identity, topology or acceptance. The optional key `deepgemm: NAME` selects a pinned patch set from [deepgemm](deepgemm/overlays.json) for the image's DeepGEMM. The renderer embeds the patch and its file digests in the resolved recipe, so they are part of the recipe fingerprint.
+
+[FLEET.md](FLEET.md) describes points in [fleet.yaml](fleet.yaml) that serve through several routed workers, including disaggregated prefill and decode.
 
 Choose one point per deployment. The suffix `baseline` selects [unmodified upstream sources](baseline_pins.json). Every other key selects the [optimized server pins](server_pins.json). Both use this InferenceX checkout for data, configuration, scoring and quality validation. The keys identify experiments. Eligibility for reporting requires the corresponding full profile, quality run, precision evidence and fresh-clone replay.
 
 The short prefill graph configuration changes the prefill CUDA graph limit from 2,560 to 2,047 tokens. The default capture grid then ends at 1,792. This keeps the graph path below the default 2,048-token threshold for sequence parallelism. Several variants inherit this setting from a control. Inspect the resolved settings for the chosen key, verify the captured lengths in the server log and audit the executed arithmetic before accepting a result.
 
-For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebaseline` for a separate matched-topology test against `tp8c64wideshort`. Keep the two comparisons separate. Pass one stock score per concurrency to [compare.py](compare.py).
+For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebaseline` for a separate matched-topology test against `tp8c64wideshort`. Keep the two comparisons separate. Stock controls stay at the six MI355X concurrencies. Pass one stock score per MI355X target to [compare.py](compare.py).
 
 | Point | Clients | TP = EP = serving GPUs | Allocated GPUs | Max running requests | DSpark block | Golden AL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -35,6 +39,9 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c4gateshort` | 4 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c4host` | 4 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c4pe` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4pehostsix` | 4 | 8 | 8 | 4 | 6 | 3.96 |
+| `tp8c4pehosttallseven` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c4pehosttallsix` | 4 | 8 | 8 | 4 | 6 | 3.96 |
 | `tp8c4pehost` | 4 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c4pehostpre` | 4 | 8 | 8 | 4 | 7 | 4.07 |
 | `tp8c4pepre` | 4 | 8 | 8 | 4 | 7 | 4.07 |
@@ -58,6 +65,7 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c16baseline` | 16 | 8 | 8 | 24 | 7 | 4.07 |
 | `tp8c16capshort` | 16 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c16pgivshort` | 16 | 8 | 8 | 16 | 7 | 4.07 |
+| `tp8c16pgivshortprexor` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c16pgivshortpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c16pgivspgpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c16pgshort` | 16 | 8 | 8 | 16 | 7 | 4.07 |
@@ -102,6 +110,12 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c64spgivpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64spgpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 | `tp8c64spgrep` | 64 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c1pecoal` | 1 | 8 | 8 | 3 | 7 | 4.07 |
+| `tp8c9xorsplit` | 9 | 8 | 8 | 9 | 7 | 4.07 |
+| `tp8c10xorsplit` | 10 | 8 | 8 | 10 | 7 | 4.07 |
+| `tp8c17xorsplit` | 17 | 8 | 8 | 16 | 7 | 4.07 |
+| `tp8c20xorsplit` | 20 | 8 | 8 | 16 | 7 | 4.07 |
+| `tp8c36peerspg` | 36 | 8 | 12 | 36 | 7 | 4.07 |
 
 ## Controlled comparisons
 
@@ -164,6 +178,33 @@ Use the same point for AgentX and native evaluation. To compare two points, repe
 | 64 | `tp8c64spfswarshort` | `tp8c64spfswarshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
 | 64 | `tp8c64wideswarshort` | `tp8c64wideswarshortpre` | Prebuild the SM103 cluster top-p plan and split AIR top-p plan. Enable native limit counters in both modes. |
 
+### Persistent experts and routed replicas
+
+Use one optimized build for both arms. Keep the target, draft and all eight serving GPUs together on two four-GPU hosts. Keep FCFS and the prefill graph limit of 2,047. Each treatment below needs its own timed AgentX and standalone native runs. Preserve the same workload concurrency. At C4 the matched-depth comparisons isolate tile dispatch. A depth change also changes the official acceptance curve. Check both curves and report each configuration separately.
+
+| Clients | Control | Treatment | Change |
+| ---: | --- | --- | --- |
+| 4 | `tp8c4pehost` | `tp8c4pehosttallseven` | Allow the 16-row persistent expert tile at depth 7 with AL 4.07. |
+| 4 | `tp8c4pehostsix` | `tp8c4pehosttallsix` | Allow the same tile at depth 6 with AL 3.96. |
+| 4 | `tp8c4pehost` | `tp8c4pehostsix` | Reduce draft depth from 7 to 6 with the larger tile disabled. |
+| 4 | `tp8c4pehosttallseven` | `tp8c4pehosttallsix` | Reduce draft depth from 7 to 6 with the larger tile enabled. |
+| 16 | `tp8c16pgivshortpre` | `tp8c16pgivshortprexor` | Enable eight replica slots per rank and balanced routing for 1–16 rows per rank. |
+
+XOR dispatch with step voting in mode 2 applies only to eligible token-major calls with 1–8 rows per rank and at most 64 rows globally. Other eligible calls use the balanced gate without XOR or step votes. Check the logged schedule and row count for each worker. A schedule recorded during graph capture establishes the available path. Count actual replays separately.
+
+At C4 verify that the 16-row tile is reached during decoding and that other sizes follow their original dispatch. `SGLANG_OPT_ERGO_PE8_COALESCED=1` separately enables coalesced transfers on the same persistent expert path for up to eight rows. At C16 the replica options form a single treatment. Check all eight workers for replica refreshes and verify the original expert payloads, including scales, after transfer in a separate diagnostic. Report the KV capacity in each arm. Replica routing and the persistent expert path cannot be enabled together.
+
+### Cross-concurrency points
+
+| Point | Base | Change |
+| --- | --- | --- |
+| `tp8c1pecoal` | `tp8c1pepre` | Enable coalesced transfers on the persistent expert path. |
+| `tp8c9xorsplit`, `tp8c10xorsplit` | `tp8c16pgivshortprexor` | Admit as many requests as clients, set the prefill interval to 1 from two running requests, and select the `split-hints-e320` DeepGEMM overlay. |
+| `tp8c17xorsplit`, `tp8c20xorsplit` | `tp8c16pgivshortprexor` | Select the `split-hints-e320` DeepGEMM overlay. |
+| `tp8c36peerspg` | `tp8c32peerspg` | Admit 36 requests. |
+
+The `split-hints-e320` overlay changes warpgroup register budgets and two TMA cache hints for the 16-row MegaMoE kernel used with replica slots. Replica slots start empty and fill from live routing counts. Check that `server.log` records repeated `dynamic replica selection` rounds.
+
 ### One-client alternative
 
 Use `tp8c1pepre` to run one AgentX client with server admission and maximum decode graph batch both set to three. It uses persistent experts, the MegaMoE fallback, a prefill interval of one and breakable graphs through the 2,047-token limit. The renderer chooses the same SRT template as `tp8c4pepre` and sets benchmark concurrency from the C1 point key. Compare performance to `tp8c1stkpre` at C1 only. The two C1 recipes change multiple runtime settings together, so their difference cannot isolate one feature.
@@ -203,6 +244,8 @@ export PYTHONPATH="$PWD/inferencex-e2e"
 python3.11 -B experimental/ergo_fp4/render.py "$PWD" "$POINT_BASE" "$REPORT"
 python3.11 -B experimental/ergo_fp4/test_points.py
 python3.11 -B experimental/ergo_fp4/test_compare.py
+python3.11 -B experimental/ergo_fp4/test_release.py
+python3.11 -B experimental/ergo_fp4/test_fleet.py
 (cd experimental/ergo_fp4 && python3.11 -B -m unittest test_attest)
 ```
 
@@ -277,11 +320,11 @@ The packing host needs Python 3.11 with PyYAML (tested with 6.0.2). Review each 
 
 ## Run and check
 
-Run the [Slurm steps](RUN_ON_SLURM.md) separately for both keys with the corresponding manifest hashes. Each serving host builds both wheels from the supplied source bundle before starting SGLang. Use a fresh server, scratch directory and results directory per point. The front end serves direct HTTP on the head rank. A dedicated client host, when configured, contributes zero serving GPUs.
+Run the [Slurm steps](RUN_ON_SLURM.md) separately for both keys with the corresponding manifest hashes. Each serving host builds both wheels from the supplied source bundle before starting SGLang. Use a fresh server, scratch directory and results directory per point. The front end serves direct HTTP on the head rank, through a router for fleet points. A dedicated client host, when configured, contributes zero serving GPUs.
 
 The timed client uses the [AgentX profile](../../inferencex-e2e/docs/agentx-standalone.md) with an uncapped trace, the default seed and warmup, a 3,600-second warmup grace period and a 3,600-second profiling window. It checks the command against InferenceX replay generation, records the exact invocation and runs the InferenceX scorer. This standalone deployment has no power producer and sets `REQUIRE_POWER=0`. Do not report power efficiency from these runs.
 
-For every point, check the profile phase duration, successful requests, errors, drain cancellations, build receipts and `client/status.json`. Require the official scorer and [native quality gates](quality/QUALITY.md) to pass, including SPEED-Bench, GSM8K and GPQA Diamond when applicable. Verify the two deployments with `quality/compare_runs.py`. Use only the resulting full-hour score files in [the MI355X comparison](COMPARE.md). A single GB300 measurement must meet the interactivity, total throughput, output throughput and P90 TTFT requirements at that exact client concurrency. Report coverage independently at levels 1, 2 and 3. Use `--uplift-percent 50` for the stretch objective and repeat `--baseline` once per unmodified SGLang control. The [comparison tool](COMPARE.md) checks the numerical criteria only.
+For every point, check the profile phase duration, successful requests, errors, drain cancellations, build receipts and `client/status.json`. Require the official scorer and [native quality gates](quality/QUALITY.md) to pass, including SPEED-Bench, GSM8K and GPQA Diamond when applicable. Verify the two deployments with `quality/compare_runs.py`. Use only the resulting full-hour score files in [the MI355X comparison](COMPARE.md). A single GB300 measurement must meet the interactivity, total throughput, output throughput and P90 TTFT requirements of one MI355X row, at any client concurrency. Report coverage independently at levels 1, 2 and 3. Use `--uplift-percent 50` for the stretch objective and repeat `--baseline` once per unmodified SGLang control. The [comparison tool](COMPARE.md) checks the numerical criteria only.
 
 ### Verify the AgentX window
 

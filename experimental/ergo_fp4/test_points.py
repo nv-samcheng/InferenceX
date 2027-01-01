@@ -6,15 +6,65 @@ from pathlib import Path
 
 import yaml
 
-from render import POINT, resolve
+from render import GRID, POINT, resolve, superseded
 from server import mode_env, simulation
 
 HERE = Path(__file__).resolve().parent
 IX = HERE.parents[1] / "inferencex-e2e"
-GOLDEN = {6: "3.96", 7: "4.07", 8: "4.28"}
+GOLDEN = {1: "1.85", 2: "2.52", 3: "3.06", 4: "3.44", 5: "3.73", 6: "3.96", 7: "4.07", 8: "4.28"}
 
 
 class RecipeTest(unittest.TestCase):
+    def test_expert_mismatch(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        replica = "tp8c16pgivshortprexor"
+        for changes, message in [
+            ({"SGLANG_OPT_ERGO_PE_T16": "1"}, "T16 requires"),
+            ({"SGLANG_OPT_ERGO_EP8_REPLICAS": "4"}, "eight slots"),
+            ({"SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES": "0"}, "step voting"),
+            ({"SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE": "0"}, "fused token-major"),
+            ({"SGLANG_OPT_ERGO_PE8_MEGA": "1"}, "cannot use persistent experts"),
+        ]:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
+                option = copy.deepcopy(points[replica])
+                option["env"].update(changes)
+                resolve(IX, replica, option, "0" * 40)
+
+    def test_replica_prefill_vote_threshold(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c16pgivshortprexor"
+        for rows in (2047, 4095, 4096, 6144):
+            with self.subTest(rows=rows):
+                option = copy.deepcopy(points[key])
+                option["args"]["cuda-graph-max-bs-prefill"] = rows
+                if rows < 4096:
+                    resolve(IX, key, option, "0" * 40)
+                else:
+                    with self.assertRaisesRegex(ValueError, "voting"):
+                        resolve(IX, key, option, "0" * 40)
+        option = copy.deepcopy(points[key])
+        option["args"] = points["tp8c16pgivspgpre"]["args"]
+        option["env"]["SGLANG_OPT_ERGO_SP_PREFILL_GRAPH"] = "1"
+        with self.assertRaisesRegex(ValueError, "voting"):
+            resolve(IX, key, option, "0" * 40)
+
+    def test_tall_expert_dispatch_and_curve(self) -> None:
+        options = yaml.safe_load((HERE / "points.yaml").read_text())
+        for base, variant in [
+            ("tp8c4pehost", "tp8c4pehosttallseven"),
+            ("tp8c4pehostsix", "tp8c4pehosttallsix"),
+        ]:
+            with self.subTest(point=variant):
+                control = resolve(IX, base, options[base], "0" * 40)
+                changed = resolve(IX, variant, options[variant], "0" * 40)
+                block = changed["official"]["roles"]["agg"]["args"]["speculative-dspark-block-size"]
+                self.assertEqual(changed["golden_acceptance_length"], GOLDEN[block])
+                for mode in ("native", "agentx"):
+                    a = mode_env(dict(control, ergo_mode=mode), mode, "192.0.2.1")
+                    b = mode_env(dict(changed, ergo_mode=mode), mode, "192.0.2.1")
+                    self.assertEqual(b.pop("SGLANG_OPT_ERGO_PE_T16"), "1")
+                    self.assertEqual(a, b)
+
     def test_extensions_preserve_traffic(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         for control, treatment in [
@@ -122,9 +172,30 @@ class RecipeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     resolve(IX, point, patch, "0" * 40)
 
-    def test_out_of_grid_traffic_is_rejected(self) -> None:
+    def test_out_of_grid_traffic(self) -> None:
+        grid = resolve(IX, "tp8c16", {"template": "tp8c14"}, "0" * 40)
+        for conc in (2, 12, 21, 96):
+            cfg = resolve(IX, f"tp8c{conc}", {"template": "tp8c14"}, "0" * 40)
+            cli = cfg["example_argv"]
+            self.assertEqual(cli[cli.index("--concurrency") + 1], str(conc))
+            self.assertEqual(cfg["official"], grid["official"])
+            self.assertEqual(cfg["physical_gpus"], 8)
+            self.assertNotEqual(
+                cfg["client_env"]["RECIPE_FINGERPRINT"], grid["client_env"]["RECIPE_FINGERPRINT"]
+            )
+            mode_env(cfg, "agentx", "192.0.2.1")
+        for name in ("tp8c0", "tp8c012", "tp6c12", "tp8c12x1", "tp8c12baseline"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                resolve(IX, name, {"template": "tp8c14"}, "0" * 40)
+
+    def test_client_placement(self) -> None:
+        moved = resolve(IX, "tp8c40", {"template": "tp8c24", "client": "dedicated"}, "0" * 40)
+        self.assertEqual((moved["dedicated_client"], moved["nodes"]), (True, 3))
+        self.assertEqual(moved["physical_gpus"], 8)
+        back = resolve(IX, "tp8c20", {"template": "tp8c36", "client": "colocated"}, "0" * 40)
+        self.assertEqual((back["dedicated_client"], back["nodes"]), (False, 2))
         with self.assertRaises(ValueError):
-            resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
+            resolve(IX, "tp8c20", {"template": "tp8c36", "client": "elsewhere"}, "0" * 40)
 
     def test_timed_native_pairs(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
@@ -157,7 +228,7 @@ class RecipeTest(unittest.TestCase):
                 self.assertEqual(
                     native, {k: v for k, v in timed.items() if k not in simulation(timed)}
                 )
-                if point.endswith("pre"):
+                if point.endswith("pre") and conc in GRID:
                     self.assertEqual(timed["SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER"], "1")
                     self.assertEqual(
                         timed.get("SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT"),
@@ -170,7 +241,8 @@ class RecipeTest(unittest.TestCase):
                 # A graph spanning the sequence-parallel threshold can select a
                 # different residual-add kernel from the unmodified prefill path.
                 self.assertNotIn("SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS", timed)
-                if not args["disable-prefill-cuda-graph"]:
+                lifted = superseded(cfg["official"]["roles"]["agg"])
+                if not args["disable-prefill-cuda-graph"] and "prefill-graphs" not in lifted:
                     self.assertEqual(args["cuda-graph-backend-prefill"], "breakable")
                     threshold = int(
                         timed.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048")
@@ -191,7 +263,7 @@ class RecipeTest(unittest.TestCase):
                     ("SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS", block + 1),
                     ("SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS", block),
                 ]:
-                    if key in timed:
+                    if key in timed and "features" not in lifted:
                         self.assertGreaterEqual(int(timed[key]), cap * positions)
 
     def test_reject_stale_fingerprint(self) -> None:

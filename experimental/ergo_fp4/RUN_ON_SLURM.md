@@ -17,7 +17,7 @@ Keep private site settings, receipts, job logs and data outside the repositories
 | --- | --- |
 | `IX`, `RECIPE`, `IX_SHA` | Clean InferenceX checkout, `$IX/experimental/ergo_fp4` and its full commit ID |
 | `R` | Shared directory owned by the job user. Include `images/base.sqsh`, `images/base.sha256`, `integration/$IX_SHA/{client,inputs,quality}` and `scripts/$GEN`. |
-| `POINT_BASE`, `GEN` | Exact key in [points.yaml](points.yaml) and generation such as `g1` |
+| `POINT_BASE`, `GEN` | Exact key in [points.yaml](points.yaml) or [fleet.yaml](fleet.yaml) and generation such as `g1` |
 | `MAIN` | Read-only `Amazon-FMR/Ergo` snapshot `6c3135eb42c8ef2ae46eb693e1a503f57432ff26` |
 | `DRAFT` | Read-only `Amazon-FMR/Ergo-dspark` snapshot `dd6ea892381880c614a3b6167efb37ebd6dc781f` |
 | `JOB_PREFIX`, `EXPECTED_USER` | Unique job prefix with letters, digits, hyphens and underscores, and the Slurm job owner |
@@ -95,7 +95,8 @@ done
 
 Choose `POINT` as `${POINT_BASE}final` for AgentX or `${POINT_BASE}quality` for native.
 Supply its recorded digest as `PIN`. Each attempt requests exactly `nodes` hosts in one segment.
-The first one or two hosts run SGLang with four GPUs each, including the draft. A dedicated
+The leading hosts run SGLang with four GPUs each, including the draft. Single-worker points
+use one or two hosts. [Fleet points](FLEET.md) use as many as their workers need. A dedicated
 CPU client, where requested by the recipe, runs on one additional host. Keep both allocated and
 serving GPU counts. Divide throughput by all GPUs participating in inference.
 When `CLIENT` differs from `HEAD`, the timed and native client wrappers set
@@ -116,12 +117,12 @@ umask 077
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars R POINT GEN PIN EXPECTED_ACCOUNT JOB_PREFIX
 release="$R/scripts/$GEN/$POINT"
-[[ $POINT =~ ^tp[48]c[1-9][0-9]*[a-z]*(final|quality)$ && $GEN =~ ^g[1-9][0-9]*$ ]]
+[[ $POINT =~ ^(tp[48]|fleet)c[1-9][0-9]*[a-z]*(final|quality)$ && $GEN =~ ^g[1-9][0-9]*$ ]]
 [[ $R =~ ^/[a-zA-Z0-9_./-]+$ && $PIN =~ ^[0-9a-f]{64}$ ]]
 (cd "$release" && printf '%s  SHA256SUMS\n' "$PIN" | sha256sum -c - && sha256sum --quiet -c SHA256SUMS)
 N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"])' \
     "$release/reference/$POINT.json")
-[[ $N =~ ^[123]$ ]]
+[[ $N =~ ^[1-9][0-9]?$ ]] && (( N <= 18 ))
 sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos=normal \
     --job-name="$JOB_PREFIX-$POINT-$GEN" --nodes="$N" --segment="$N" \
     --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time=04:00:00 --no-requeue \
@@ -159,7 +160,7 @@ check `cleanup.log` for every host. Leave unmarked or mismatched directories alo
 set -eo pipefail
 umask 077
 export TZ=UTC
-[[ $# == 3 && $1 =~ ^tp[48]c[1-9][0-9]*[a-z]*(final|quality)$ &&
+[[ $# == 3 && $1 =~ ^(tp[48]|fleet)c[1-9][0-9]*[a-z]*(final|quality)$ &&
     $2 =~ ^g[1-9][0-9]*$ && $3 =~ ^[0-9a-f]{64}$ ]] || exit 2
 export POINT=$1 GEN=$2
 pin=$3
@@ -188,7 +189,7 @@ cluster=$SLURM_CLUSTER_NAME
 if [[ -z $cluster ]]; then cluster=$(scontrol show config | awk '/^ClusterName/ {print $3}'); fi
 [[ $cluster == "$EXPECTED_CLUSTER" ]]
 unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE
-for k in ${!SGLANG_@} ${!AIPERF_@} ${!AGENTX_@} ${!AGENTIC_@} ${!HF_@} ${!ERGO_@}; do unset "$k"; done
+for k in ${!SGLANG_@} ${!AIPERF_@} ${!AGENTX_@} ${!AGENTIC_@} ${!HF_@} ${!ERGO_@} ${!MC_@} ${!MOONCAKE_@}; do unset "$k"; done
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 layout_args=$(python3 -I -B - "$POINT" <<'PY'
 import json, sys
@@ -197,9 +198,15 @@ point = sys.argv[1]
 with open("reference/" + point + ".json") as f:
     cfg = json.load(f)
 gpus, extra = cfg["physical_gpus"], cfg["dedicated_client"]
-if (cfg["key"] != point or type(gpus) is not int or gpus != int(point[2])
-        or type(extra) is not bool or cfg["nodes"] != gpus//4 + extra
-        or cfg["official"]["roles"]["agg"]["nodes"] != gpus//4):
+roles, fleet = cfg["official"]["roles"], cfg["official"].get("ergo_fleet")
+if (fleet is not None) != point.startswith("fleet"):
+    raise ValueError("point and topology disagree")
+if fleet:
+    width, hosts, port = gpus, sum(roles[r]["nodes"] * n for r, n in fleet["workers"].items()), 8000
+else:
+    width, hosts, port = int(point[2]), roles["agg"]["nodes"], 30000
+if (cfg["key"] != point or type(gpus) is not int or gpus != width or gpus % 4
+        or type(extra) is not bool or cfg["nodes"] != gpus//4 + extra or hosts != gpus//4):
     raise ValueError("configuration and physical GPU count disagree")
 if cfg["ergo_build"] != 1 or not Path("build_server.py").is_file():
     raise ValueError("source build required")
@@ -210,11 +217,11 @@ if cfg["client_env"]["DURATION"] != "3600" or cfg["client_env"]["AIPERF_EXPERIME
     raise ValueError("expected a full AgentX window")
 if not point.endswith({"agentx": "final", "native": "quality"}[cfg["ergo_mode"]]):
     raise ValueError("point and mode disagree")
-print(cfg["nodes"], gpus//4, cfg["ergo_mode"], cfg["ergo_build"])
+print(cfg["nodes"], gpus//4, cfg["ergo_mode"], cfg["ergo_build"], port)
 PY
 )
-read -r N SERVERS ERGO_MODE ERGO_BUILD <<<"$layout_args"
-export SERVERS ERGO_MODE ERGO_BUILD PORT=30000
+read -r N SERVERS ERGO_MODE ERGO_BUILD PORT <<<"$layout_args"
+export SERVERS ERGO_MODE ERGO_BUILD PORT
 [[ $SLURM_JOB_NUM_NODES == "$N" && $SLURM_JOB_END_TIME =~ ^[0-9]+$ ]]
 case "$ERGO_MODE" in
     agentx) client_script="$RELEASE/client.sh"; required_seconds=3900;;
@@ -247,7 +254,7 @@ def kv(s):
 cfg = json.loads((p/"reference.json").read_text())
 k = int(os.environ["SERVERS"])
 require(cfg["key"]==os.environ["POINT"] and cfg["nodes"]==n and cfg["physical_gpus"]==4*k and
-        cfg["official"]["roles"]["agg"]["nodes"]==k and cfg["dedicated_client"]==(n>k), "shape")
+        cfg["dedicated_client"]==(n>k), "shape")
 j = kv((p/"scontrol.txt").read_text())
 for field, value in dict(JobId=os.environ["J"], JobName=os.environ["SLURM_JOB_NAME"], JobState="RUNNING",
                          Account=os.environ["EXPECTED_ACCOUNT"], Partition="batch", QOS="normal",
@@ -273,6 +280,7 @@ layout=dict(hosts=hosts,domain=kv(valid[0]),head=hosts[0],servers=hosts[:k],
 (p/"layout.json").write_text(json.dumps(layout,indent=2)+"\n")
 print(layout)
 PY
+if [[ -f fleet_server.py ]]; then python3 -B fleet_server.py place "$RUN"; fi
 mapfile -t nodes <"$RUN/nodes.txt"
 export HEAD="${nodes[0]}" CLIENT="${nodes[0]}"
 if (( N > SERVERS )); then CLIENT="${nodes[SERVERS]}"; fi
@@ -378,7 +386,7 @@ event server_start
 controller=$!
 server_alive() {
     kill -0 "$controller" 2>/dev/null && [[ ! -e "$RUN/server.stop" &&
-        ! -e "$RUN/server-rank0.failed" && ! -e "$RUN/server-rank1.failed" ]]
+        -z $(compgen -G "$RUN/server-rank*.failed") ]]
 }
 start=$SECONDS
 while [[ ! -e $RUN/server.ready ]]; do
@@ -541,4 +549,5 @@ profiling. Reconcile both with phase counts and inspect missing outputs even whe
 the phase log reports zero errors. A cancelled request may have no exported row.
 Use the unmodified official score. Require [SPEED-Bench acceptance, GSM8K and applicable GPQA
 Diamond](quality/QUALITY.md) on the paired native deployment with no simulation settings.
-Use the [comparison](COMPARE.md) at the same concurrency. Keep raw logs and site files private.
+`qualify.py pair "$TIMED_RUN" "$NATIVE_RUN"` runs these checks together.
+Use the [comparison](COMPARE.md) against each MI355X target. Keep raw logs and site files private.

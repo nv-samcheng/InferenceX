@@ -1,0 +1,469 @@
+"""Checks for fleet recipes, launch evidence and native validation."""
+
+import copy
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import fleet_render
+import fleet_server
+import qualify
+import server
+import yaml
+
+from infx.bench import speedbench
+from infx.bench.agentic.venv import Runtime
+from infx.bench.eval import meta
+from quality import compare_runs, quality, validate_speed
+
+HERE = Path(__file__).resolve().parent
+IX = HERE.parents[1] / "inferencex-e2e"
+REV = "0" * 40
+DEPTH = {"speculative-dspark-block-size": 7}
+PD = {
+    "roles": {
+        "prefill": {
+            "base": "tp8c32peerspg",
+            "workers": 1,
+            "args": {**DEPTH, "disable-decode-cuda-graph": True},
+        },
+        "decode": {
+            "base": "tp8c8pepre",
+            "workers": 2,
+            "args": {
+                **DEPTH,
+                "max-running-requests": 12,
+                "cuda-graph-max-bs-decode": 12,
+                "disable-prefill-cuda-graph": True,
+                "disaggregation-decode-extra-slots": 8,
+            },
+        },
+    },
+    "router": {"kind": "sgl-router", "args": ["--decode-policy", "power_of_two"]},
+}
+POOL = {
+    "roles": {
+        "agg": {
+            "base": "tp8c4pehostpre",
+            "workers": 3,
+            "args": {**DEPTH, "hicache-size": 40},
+            "env": {"MOONCAKE_MASTER": "{KV_MASTER}"},
+        }
+    },
+    "router": {"kind": "pool", "params": {"cap": 2}},
+    "kvstore": {"gib_per_rank": 60},
+}
+
+
+def resolve(patch, point="fleetc20test"):
+    return fleet_render.resolve(IX, point, copy.deepcopy(patch), REV)
+
+
+def counters(role, requests, tokens=0, steps=0):
+    kind = "unified" if role == "agg" else role
+    return "".join(
+        f'sglang:{name}_total{{engine_type="{kind}"}} {value}\n'
+        for name, value in (
+            ("num_requests", requests),
+            ("generation_tokens", tokens),
+            ("spec_verify_calls", steps),
+        )
+    )
+
+
+def put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+    return path
+
+
+class Scratch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+
+class RenderTest(unittest.TestCase):
+    def test_committed(self):
+        for point, patch in (yaml.safe_load((HERE / "fleet.yaml").read_text()) or {}).items():
+            with self.subTest(point=point):
+                server.check_fingerprint(resolve(patch, point))
+
+    def test_disaggregated(self):
+        cfg = resolve(PD)
+        env = cfg["client_env"]
+        self.assertEqual((cfg["physical_gpus"], cfg["nodes"]), (24, 7))
+        self.assertEqual(cfg["layout_label"], "1x prefill TP8 EP8 + 2x decode TP8 EP8")
+        self.assertEqual(
+            (env["DISAGG"], env["DECODE_NUM_WORKERS"], env["CONC"]), ("true", "2", "20")
+        )
+        self.assertIn("http://WDECODE1:30000/metrics", cfg["example_argv"])
+        for name, role in cfg["official"]["roles"].items():
+            self.assertEqual(role["args"]["disaggregation-mode"], name)
+            self.assertEqual(role["env"]["SGLANG_SIMULATE_ACC_LEN"], "4.07")
+
+    def test_pool(self):
+        cfg = resolve(POOL)
+        env = cfg["client_env"]
+        self.assertEqual((cfg["physical_gpus"], env["PREFILL_NUM_WORKERS"]), (24, "3"))
+        self.assertEqual(env["DECODE_NUM_WORKERS"], "0")
+        self.assertEqual(env["KV_OFFLOAD_DRAM_SIZE"], "2400GB")
+        self.assertIn("default.py", cfg["official"]["ergo_fleet"]["router"]["sha256"])
+        other = copy.deepcopy(POOL)
+        other["router"]["params"]["cap"] = 3
+        self.assertNotEqual(
+            env["RECIPE_FINGERPRINT"],
+            resolve(other)["client_env"]["RECIPE_FINGERPRINT"],
+        )
+
+    def test_attention_groups(self):
+        patch = copy.deepcopy(PD)
+        wide = {"tensor-parallel-size": 16, "expert-parallel-size": 16, "attn-dp-size": 2}
+        patch["roles"]["decode"] = {"base": "tp8c64spgrep", "workers": 1, "args": {**DEPTH, **wide}}
+        cfg = resolve(patch)
+        self.assertEqual(cfg["physical_gpus"], 24)
+        self.assertEqual(cfg["client_env"]["DECODE_DP_ATTN"], "true")
+        self.assertIn("decode TP16 DP2 EP16", cfg["layout_label"])
+        cfg["ergo_mode"] = "native"
+        with tempfile.TemporaryDirectory() as tmp:
+            target = quality.plan(put(Path(tmp) / "r.json", cfg))
+        self.assertEqual((target["tp"], target["fleet"]["decode"]["tp"]), (8, 16))
+        patch["roles"]["decode"]["args"]["attn-dp-size"] = 1
+        with self.assertRaisesRegex(ValueError, "attention tensor"):
+            resolve(patch)
+
+    def test_custom_router(self):
+        patch = copy.deepcopy(PD)
+        patch["router"] = {
+            "kind": "custom",
+            "module": "pd_admission",
+            "params": {"bind": "mixed"},
+        }
+        with self.assertRaisesRegex(ValueError, "optimistic"):
+            resolve(patch)
+        patch["roles"]["prefill"]["args"]["optimistic-prefill-attempts"] = 1
+        argv = fleet_server.router_argv(resolve(patch), {})
+        self.assertEqual(argv[3:], ["fleet/routers/pd_admission.py", '{"bind": "mixed"}'])
+        patch["router"]["params"]["workers"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown params"):
+            resolve(patch)
+
+    def test_refused(self):
+        def change(path, value):
+            patch = copy.deepcopy(PD)
+            node = patch
+            for key in path[:-1]:
+                node = node.setdefault(key, {})
+            node[path[-1]] = value
+            return patch
+
+        decode = ("roles", "decode")
+        for patch in (
+            change((*decode, "args", "speculative-dspark-block-size"), 6),
+            change((*decode, "args", "kv-cache-dtype"), "auto"),
+            change((*decode, "args", "disaggregation-mode"), "null"),
+            change((*decode, "env", "SGLANG_SIMULATE_ACC_LEN"), "8"),
+            change((*decode, "env", "MC_QUANT"), "1"),
+            change((*decode, "workers"), 9),
+            change((*decode, "base"), "tp8c16pgivshortprexor"),
+            change(("router",), {"kind": "pool"}),
+            change(("router", "args"), ["--port", "1"]),
+            change(("roles", "agg"), POOL["roles"]["agg"]),
+        ):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                resolve(patch)
+        with self.assertRaises(ValueError):
+            resolve(PD, "fleetc16baseline")
+
+
+class DeployTest(Scratch):
+    def deploy(self, patch, mode, job):
+        cfg = resolve(patch)
+        cfg.update(
+            ergo_mode=mode,
+            key=cfg["key"] + ("final" if mode == "agentx" else "quality"),
+        )
+        run = self.dir / mode
+        sha = fleet_server.digest(put(run / "reference.json", cfg))
+        hosts = [f"h{job}-{i}" for i in range(cfg["nodes"])]
+        ips = [f"10.{job}.0.{i + 1}" for i in range(cfg["nodes"])]
+        (run / "nodes.txt").write_text("\n".join(hosts) + "\n")
+        layout = {"hosts": hosts, **fleet_server.place(cfg, hosts, ips)}
+        put(run / "layout.json", layout)
+        site = "/w/build/site"
+        build = dict(
+            source={
+                "InferenceX": REV,
+                "sglang": {"commit": "1" * 40},
+                "sgl-nvidia-mega": {"commit": "2" * 40},
+            },
+            imports={
+                m: f"{site}/{m.replace('.', '/')}/__init__.py"
+                for m in (
+                    "sglang",
+                    "sgl_nvidia_mega",
+                    "sglang.srt.models.ergo",
+                    "sglang.srt.layers.moe.ergo_mega_moe",
+                )
+            },
+            package_files={
+                p: {"files": 1, "sha256": "3" * 64} for p in ("sglang", "sgl_nvidia_mega")
+            },
+            **dict.fromkeys(
+                (
+                    "image_sglang",
+                    "python",
+                    "wheels",
+                    "rust_from_image",
+                    "build_script_sha256",
+                ),
+                "x",
+            ),
+        )
+        for rank in range(cfg["physical_gpus"] // 4):
+            put(run / f"build-{rank}.json", build)
+            spec = fleet_server.launch(cfg, sha, layout, rank, "/m", "/d", mode)
+            self.assertEqual(fleet_server.role_of(run / "reference.json", rank), spec["role"])
+            proof = server.build_proof(run, rank, REV)
+            store = fleet_server.store_argv(cfg, layout, rank)
+            ident = dict(hostname=hosts[rank], slurm_job_id=job, build=proof)
+            put(
+                run / f"server-rank{rank}.json",
+                {
+                    **spec,
+                    **ident,
+                    "script_sha256": "s",
+                    "inherited_keys": [],
+                    "infrastructure": proof,
+                    **({"store": store} if store else {}),
+                },
+            )
+            put(
+                run / f"server-rank{rank}.started.json",
+                {
+                    **ident,
+                    "pid": 9,
+                    "global_rank": rank,
+                    "mode": mode,
+                    "argv_verified": True,
+                    "config_sha256": sha,
+                    "simulation": server.simulation(spec["env"]),
+                    "native_limits": server.native_limits(spec["env"]),
+                },
+            )
+            if spec["rank"] == 0:
+                fields = dict(
+                    served_model_name=server.MODEL,
+                    speculative_algorithm="DSPARK",
+                    model_path="/m",
+                    speculative_draft_model_path="/d",
+                    speculative_draft_model_revision=server.DRAFT_REVISION,
+                    speculative_dspark_block_size=7,
+                    tp_size=8,
+                    ep_size=8,
+                    dtype="bfloat16",
+                    enable_fp32_lm_head=True,
+                    kv_cache_dtype="fp8_e4m3",
+                    disaggregation_mode=spec["role"],
+                )
+                put(
+                    run / "workers" / spec["worker"] / "server_info.before.json",
+                    {"fields": fields},
+                )
+        plan = cfg["official"]["ergo_fleet"]["router"]
+        put(
+            run / "router.json",
+            dict(
+                argv=fleet_server.router_argv(cfg, layout),
+                sha256=plan.get("sha256", {"sgl-router": "r"}),
+                pid=8,
+                hostname=hosts[0],
+                slurm_job_id=job,
+            ),
+        )
+        put(run / "server-mode.json", fleet_server.verify(run, mode))
+        return cfg, run, layout
+
+    def test_pairing(self):
+        for patch in (PD, POOL):
+            cfg, timed, _ = self.deploy(patch, "agentx", "1")
+            _, native, _ = self.deploy(patch, "native", "2")
+            a = compare_runs.fleet_identity(timed, cfg, "1")
+            self.assertEqual(a, compare_runs.fleet_identity(native, cfg, "2"))
+            with self.assertRaises(ValueError):
+                fleet_server.verify(timed, "native")
+            path = native / "server-rank3.json"
+            spec = json.loads(path.read_text())
+            spec["env"]["MC_TCP_BIND_ADDRESS"] = "10.9.9.9"
+            put(path, spec)
+            self.assertNotEqual(a, compare_runs.fleet_identity(native, cfg, "2"))
+            with self.assertRaisesRegex(ValueError, "env"):
+                fleet_server.verify(native, "native")
+
+    def test_client(self):
+        with mock.patch.dict(os.environ, MODEL_DIR="/m"):
+            import client
+        for patch in (PD, POOL):
+            cfg, run, layout = self.deploy(patch, "agentx", "1")
+            _, env, argv = client.plan_for(
+                cfg["key"],
+                cfg,
+                {"ENABLE_AGENTX_POWER": "1"},
+                run / "client",
+                "h1-0",
+                "8000",
+                Runtime(self.dir / "ax"),
+                layout,
+            )
+            self.assertIn("http://h1-0:8000", " ".join(argv))
+            for w in layout["workers"]:
+                self.assertIn(f"http://{w['head_ip']}:30000/metrics", argv)
+            self.assertEqual(env["INFERENCEX_WORKER_MEMORY_MIB"], str(6 * 920000))
+
+    def snapshots(self, layout, total):
+        urls = {f"http://{w['head_ip']}:30000/metrics": w["role"] for w in layout["workers"]}
+        gen = [u for u, r in urls.items() if r != "prefill"]
+        before = {u: counters(r, 0) for u, r in urls.items()}
+        after = {}
+        for u, r in urls.items():
+            if r == "prefill":
+                after[u] = counters(r, total, total)
+            else:
+                n = total // len(gen) + (gen.index(u) < total % len(gen))
+                after[u] = counters(r, n, n + 4070, 1000)
+        return urls, before, after
+
+    def test_traffic(self):
+        _, run, layout = self.deploy(PD, "agentx", "1")
+        _, before, after = self.snapshots(layout, 80)
+        put(run / "metrics.before.json", before)
+        put(run / "metrics.after.json", after)
+        self.assertEqual(
+            qualify.fleet_traffic(run, layout),
+            {"prefill0": 80, "decode0": 40, "decode1": 40},
+        )
+        self.assertAlmostEqual(qualify.realized_acceptance(run), 4.07)
+
+    def test_native(self):
+        for patch in (PD, POOL):
+            cfg, run, layout = self.deploy(patch, "native", "2")
+            target = quality.plan(run / "reference.json")
+            self.assertEqual(
+                (target["tp"], target["physical_gpus"], target["gpqa_required"]),
+                (8, 24, True),
+            )
+            out = run / "quality"
+            put(out / "prepared.json", {**target, "job_id": "2", "input_sha256": {}})
+            urls, before, after = self.snapshots(layout, 80)
+            speed, ev = out / "speed", out / "eval"
+            put(speed / "al_gate/metrics_before.json", before)
+            put(speed / "al_gate/metrics_after.json", after)
+            put(
+                speed / "al_gate/aiperf_artifacts/profile_export_aiperf.json",
+                {"request_count": {"avg": 80}},
+            )
+            n = sum(r != "prefill" for r in urls.values())
+            put(
+                speed / "al_gate_speed.json",
+                dict(
+                    framework="sglang",
+                    curve=target["curve"],
+                    thinking_mode="thinking_on",
+                    draft_tokens=7,
+                    golden_acceptance_length=4.07,
+                    accepted_tokens=3070 * n,
+                    verifications=1000 * n,
+                    acceptance_length=4.07,
+                    ratio=1.0,
+                    status="pass",
+                    error=None,
+                ),
+            )
+            checked = validate_speed.check_result(speed, target["curve"], 7, ",".join(urls), 80)
+            put(
+                speed / "validation.json",
+                {
+                    **checked,
+                    "status": "pass",
+                    "concurrency": speedbench.REPLAY_CONCURRENCY,
+                    "prompts_sha256": speedbench.PROMPTS_SHA256,
+                },
+            )
+            put(
+                ev / "meta_env.json",
+                meta.build(
+                    {**cfg["client_env"], "IS_MULTINODE": "true"},
+                    conc=20,
+                    suite="gsm8k",
+                ),
+            )
+            put(
+                ev / "eval_summary.json",
+                dict(
+                    concurrency=20,
+                    lm_eval_ref=quality.REF,
+                    passed=True,
+                    validation_rc=0,
+                ),
+            )
+            put(ev / "gpqa_report.json", dict(status="ok", score=0.99))
+            put(
+                ev / "results_x.json",
+                {
+                    "results": {
+                        "gsm8k": {
+                            "exact_match,strict-match": 0.99,
+                            "exact_match,flexible-extract": 0.99,
+                        },
+                        "gpqa_diamond": {"exact_match,strict-match": 0.99},
+                    },
+                    "n-samples": {
+                        "gsm8k": {"effective": 1319},
+                        "gpqa_diamond": {"effective": 396},
+                    },
+                },
+            )
+            for f, k in (
+                ("hf_home.tar.sha256", "data_manifest"),
+                ("runtime.tar.sha256", "eval_manifest"),
+            ):
+                (ev / f).write_text(k)
+            prepared = json.loads((out / "prepared.json").read_text())
+            prepared["input_sha256"] = {
+                "data_manifest": quality.sha(ev / "hf_home.tar.sha256"),
+                "eval_manifest": quality.sha(ev / "runtime.tar.sha256"),
+            }
+            put(out / "prepared.json", prepared)
+            router = "http://h2-0:8000"
+            put(
+                out / "stages.json",
+                {
+                    "speed": dict(
+                        start_ns=1,
+                        end_ns=2,
+                        returncode=0,
+                        argv=["", "", "", "", router, "", "", "", ",".join(urls)],
+                    ),
+                    "eval": dict(start_ns=3, end_ns=4, returncode=0, argv=["", "", router]),
+                },
+            )
+            put(out / "eval_before.json", before)
+            put(out / "eval_after.json", after)
+            verdict = quality.audit(run)
+            self.assertEqual((verdict["status"], verdict["errors"]), ("pass", []))
+            self.assertEqual(sum(verdict["eval_requests_per_worker"]), 80)
+            last = list(urls)[-1]
+            put(out / "eval_after.json", {**after, last: before[last]})
+            self.assertIn("missed a worker", quality.audit(run)["errors"][0])
+            with self.assertRaisesRegex(ValueError, "reset"):
+                quality.served(after, before, urls)
+            with self.assertRaisesRegex(ValueError, "scrape"):
+                quality.served(before, {last: after[last]}, urls)
+
+
+if __name__ == "__main__":
+    unittest.main()
