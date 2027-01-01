@@ -1,0 +1,130 @@
+# Prefill/decode disaggregated Ergo FP4
+
+A point `p<P>x<m>d<D>x<n>c<C>` in [points.yaml](points.yaml) runs `m` prefill workers at TP`P` and
+`n` decode workers at TP`D` behind one router, with AgentX concurrency `C`. Each role starts from a
+standalone template in [../points.yaml](../points.yaml) and lists only its role changes. The
+precision recipe is unchanged. The InferenceX recipe builder applies the golden acceptance of the
+DSpark block to both roles.
+
+Prefill hosts come first and decode hosts follow. The client shares the last decode host, which
+runs no head services, unless the point sets `client: {dedicated: true}`. On OCI-JHB an idle
+dedicated client host can trigger the idle-GPU reaper when it holds a quarter or more of the
+allocated GPUs. The router is `sgl-router` from the serving image on the first prefill host. It
+reads each worker's role from `/server_info`. KV moves over Mooncake on MNNVL. Throughput per GPU
+counts every prefill and decode GPU. A TP4 prefill with a TP8 decode needs the Ergo direct sender
+in the pinned SGLang (`SGLANG_OPT_ERGO_PD_PACK=pack`, no staging buffer).
+
+Every worker rank runs the recipe's [server.sh](../server.sh) and [server.py](../server.py)
+unchanged against `reference/<key>-<role>.json`. [pd_layout.py](pd_layout.py) derives that
+reference from `reference/<key>.json` with the same role arguments and environment and a recipe
+fingerprint over that role. The job derives both again at start and stops on any difference. Each
+worker keeps its own build receipts, launch attestation, `server-mode.json` and logs under
+`$RUN/<worker>`.
+
+## Prepare and seal the release
+
+Prepare the build inputs and image as in [../README.md](../README.md). Use the same variables.
+The release holds one timed AgentX key, `${POINT_BASE}final`.
+
+```bash
+set -eo pipefail
+umask 077
+source "$IX/inferencex-e2e/benchmarks/check_env.sh"
+check_env_vars IX RECIPE IX_SHA R POINT_BASE GEN BUNDLE
+test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
+export PYTHONPATH="$IX/inferencex-e2e"
+python3.11 -B "$RECIPE/pd/pd_release.py" "$POINT_BASE" "$BUNDLE" \
+    "$R/integration/$IX_SHA/client/runtime.sha256" "$R/integration/$IX_SHA/inputs/weka.sha256" \
+    "$R/scripts/$GEN"
+site_vars=(R MAIN DRAFT JOB_PREFIX EXPECTED_ACCOUNT EXPECTED_CLUSTER EXPECTED_USER
+           EXPECTED_SQSH_SHA MAIN_RECEIPT_SHA DRAFT_RECEIPT_SHA LEASE_PREFIX)
+check_env_vars "${site_vars[@]}"
+key="${POINT_BASE}final"
+mkdir -p "$R/logs" "$R/runs"
+cd "$R/scripts/$GEN/$key"
+sha256sum --quiet -c SHA256SUMS
+test -z "$(find . -type l -print -quit)"
+python3 -I -B - "$RECIPE/RUN_ON_SLURM.md" "$key" "$IX_SHA" <<'PY'
+import json, sys
+from pathlib import Path
+doc = Path(sys.argv[1]).read_text()
+ref = json.loads(Path("reference", sys.argv[2] + ".json").read_text())
+if ref["key"] != sys.argv[2] or ref["infx_revision"] != sys.argv[3]:
+    raise ValueError("wrong release or revision")
+fence = chr(96) * 3
+start = "<!-- begin stage.sh -->\n" + fence + "bash\n"
+end = fence + "\n<!-- end stage.sh -->"
+if doc.count(start) != 1 or doc.count(end) != 1:
+    raise ValueError("stage.sh")
+with open("stage.sh", "x") as f:
+    f.write(doc.split(start)[1].split(end)[0])
+PY
+set -C
+for name in "${site_vars[@]}"; do
+    printf 'export %s=%q\n' "$name" "${!name}"
+done > site.sh
+for f in pd_batch.sh pd_client.sh pd_server.sh stage.sh site.sh; do bash -n "$f"; done
+sha256sum stage.sh site.sh >> SHA256SUMS
+sha256sum --quiet -c SHA256SUMS
+printf '%s ' "$key"
+sha256sum SHA256SUMS
+```
+
+Keep the printed manifest digest as `PIN`.
+
+## Submit
+
+The allocation has `nodes` hosts from the reference in one NVL72 segment. Use the site's lease
+manager with the same arguments where one is required.
+
+```bash
+set -eo pipefail
+umask 077
+source "$IX/inferencex-e2e/benchmarks/check_env.sh"
+check_env_vars R POINT GEN PIN EXPECTED_ACCOUNT JOB_PREFIX
+release="$R/scripts/$GEN/$POINT"
+[[ $POINT =~ ^p[48]x[1-9]d[48]x[1-9]c[1-9][0-9]*[a-z]*final$ && $GEN =~ ^g[1-9][0-9]*$ ]]
+[[ $R =~ ^/[a-zA-Z0-9_./-]+$ && $PIN =~ ^[0-9a-f]{64}$ ]]
+(cd "$release" && printf '%s  SHA256SUMS\n' "$PIN" | sha256sum -c - && sha256sum --quiet -c SHA256SUMS)
+N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"])' \
+    "$release/reference/$POINT.json")
+[[ $N =~ ^[1-9]$ ]]
+sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos=normal \
+    --job-name="$JOB_PREFIX-$POINT-$GEN" --nodes="$N" --segment="$N" \
+    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time=04:00:00 --no-requeue \
+    --signal=B:TERM@120 --chdir="$R" --output="$R/logs/$POINT-$GEN-%j.log" \
+    --wrap="exec bash $release/pd_batch.sh $POINT $GEN $PIN"
+```
+
+[pd_batch.sh](pd_batch.sh) follows the aggregate batch script: it checks the allocation,
+probes scratch, runs the platform and image stages of `stage.sh`, stages the client, starts each
+worker in its own step through [pd_server.sh](pd_server.sh), starts the router once every worker
+is ready, sends the [functional check](pd_smoke.py) through the router and then runs the timed
+[client](pd_client.py). Commands go to `commands.sh` and phase events to `events.log`.
+
+## Check the run
+
+Set `TIMED_RUN` to the collected run directory. Score it with the official InferenceX scorer
+output in `client/`, as for aggregate points.
+
+```bash
+set -eo pipefail
+source "$IX/inferencex-e2e/benchmarks/check_env.sh"
+check_env_vars TIMED_RUN
+for f in exit client.status router.status; do test "$(cat "$TIMED_RUN/$f")" = 0; done
+awk '$2 != 0 {exit 1}' "$TIMED_RUN/controller.status"
+(cd "$TIMED_RUN/client" && sha256sum --quiet -c SHA256SUMS)
+python3 -I -B - "$TIMED_RUN" <<'PY'
+import json, sys
+from pathlib import Path
+run = Path(sys.argv[1])
+layout = json.loads((run / "layout.json").read_text())
+for worker in layout["workers"]:
+    mode = json.loads((run / worker["name"] / "server-mode.json").read_text())
+    if not mode["launch_verified"] or mode["servers"] != len(worker["nodes"]):
+        raise ValueError(worker["name"])
+    print(worker["name"], worker["tp"], mode["point"], mode["simulation"])
+if not json.loads((run / "smoke.json").read_text())["passed"]:
+    raise ValueError("functional check")
+PY
+```

@@ -1,0 +1,34 @@
+p4x1d8x1c64:
+  prefill:
+    template: tp4c32openplain
+    args:
+      speculative-dspark-block-size: 7
+      shortest-prefill-aging-factor: 0
+      cuda-graph-max-bs-decode: null
+      disable-decode-cuda-graph: true
+      prefill-decode-interval: null
+      prefill-decode-interval-min-bs: null
+    env:
+      SGLANG_OPT_ERGO_PD_PACK: pack
+  decode:
+    template: tp8c32peerswarshort
+    args:
+      enable-hierarchical-cache: null
+      hicache-size: null
+      hicache-io-backend: null
+      hicache-mem-layout: null
+      hicache-write-policy: null
+      max-running-requests: 32
+      cuda-graph-max-bs-decode: 32
+      prefill-decode-interval: null
+      disaggregation-decode-enable-radix-cache: true
+      disaggregation-decode-radix-cache-prompt-only: true
+      disaggregation-decode-extra-slots: 16
+      disaggregation-decode-retraction-backup: none
+      disable-prefill-cuda-graph: true
+      cuda-graph-backend-prefill: null
+      cuda-graph-max-bs-prefill: null
+    env:
+      SGLANG_HICACHE_SWA_HOST_RATIO: null
+      SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS: null
+      SGLANG_ERGO_SP_REPLICATED_SHARED: null

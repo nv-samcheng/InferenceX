@@ -1,0 +1,149 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+RECIPE = HERE.parent
+IX = RECIPE.parents[1] / "inferencex-e2e"
+sys.path.insert(0, str(RECIPE))
+os.environ["MODEL_DIR"] = "/models/Ergo"
+
+from infx.bench.agentic.replay import ReplayConfig, replay_argv  # noqa: E402
+from pd_client import endpoint_env, pinned_argv  # noqa: E402
+from pd_layout import assign, check_release, role_reference  # noqa: E402
+from pd_render import resolve_pd  # noqa: E402
+from pd_router import router_argv  # noqa: E402
+from server import launch_spec  # noqa: E402
+
+POINT = "p4x1d8x1c64"
+HOSTS = ["nvl72a-T01", "nvl72a-T02", "nvl72a-T03"]
+ADDRESSES = {h: f"10.0.0.{i}" for i, h in enumerate(HOSTS + ["nvl72a-T04"], 1)}
+
+
+def render() -> dict:
+    points = yaml.safe_load((RECIPE / "points.yaml").read_text())
+    specs = yaml.safe_load((HERE / "points.yaml").read_text())
+    config = resolve_pd(IX, POINT, specs[POINT], points, "0" * 40)
+    config["key"] = POINT + "final"
+    return config
+
+
+class PdTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.config = render()
+        cls.layout = assign(cls.config, HOSTS, ADDRESSES.__getitem__)
+
+    def test_roles(self) -> None:
+        cfg = self.config
+        prefill, decode = (cfg["official"]["roles"][r] for r in ("prefill", "decode"))
+        self.assertEqual(
+            (cfg["physical_gpus"], cfg["nodes"], cfg["dedicated_client"]), (12, 3, False)
+        )
+        self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+        for role in (prefill, decode):
+            self.assertEqual(role["env"]["SGLANG_SIMULATE_ACC_LEN"], "4.07")
+            self.assertEqual(role["args"]["speculative-dspark-block-size"], 7)
+            self.assertEqual(role["args"]["disaggregation-transfer-backend"], "mooncake")
+        self.assertEqual(prefill["args"]["tensor-parallel-size"], 4)
+        self.assertEqual(prefill["args"]["schedule-policy"], "shortest-prefill-first")
+        self.assertEqual(prefill["args"]["shortest-prefill-aging-factor"], 0)
+        self.assertEqual(prefill["args"]["disaggregation-bootstrap-port"], 8998)
+        self.assertEqual(prefill["env"]["SGLANG_OPT_ERGO_PD_PACK"], "pack")
+        self.assertEqual(decode["args"]["tensor-parallel-size"], 8)
+        self.assertNotIn("enable-hierarchical-cache", decode["args"])
+        self.assertIs(decode["args"]["disaggregation-decode-radix-cache-prompt-only"], True)
+        self.assertGreaterEqual(int(decode["env"]["SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS"]), 32 * 8)
+        env = cfg["client_env"]
+        self.assertEqual(
+            (env["DISAGG"], env["CONC"], env["PREFILL_TP"], env["DECODE_TP"]),
+            ("true", "64", "4", "8"),
+        )
+        self.assertEqual(env["KV_OFFLOAD_DRAM_SIZE"], f"{prefill['args']['hicache-size'] * 4}GB")
+
+    def test_role_references_serve_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for role, tp in (("prefill", 4), ("decode", 8)):
+                derived = role_reference(self.config, role)
+                path = Path(tmp, derived["key"] + ".json")
+                path.write_text(json.dumps(derived))
+                for rank in range(tp // 4):
+                    spec = launch_spec(path, "10.0.0.9", 30000, rank, "/m", "/d", "agentx")
+                    argv = spec["argv"]
+                    self.assertEqual(argv[argv.index("--disaggregation-mode") + 1], role)
+                    self.assertEqual(argv[argv.index("--tensor-parallel-size") + 1], str(tp))
+                    self.assertEqual(spec["env"]["SGLANG_SIMULATE_ACC_LEN"], "4.07")
+                    self.assertEqual(spec["env"]["MC_FORCE_MNNVL"], "1")
+                native = dict(derived, ergo_mode="native")
+                path.write_text(json.dumps(native))
+                spec = launch_spec(path, "10.0.0.9", 30000, 0, "/m", "/d", "native")
+                self.assertFalse(any(k.startswith("SGLANG_SIMULATE_") for k in spec["env"]))
+                changed = json.loads(json.dumps(derived))
+                changed["official"]["roles"]["agg"]["args"]["max-running-requests"] = 1
+                path.write_text(json.dumps(changed))
+                with self.assertRaises(ValueError):
+                    launch_spec(path, "10.0.0.9", 30000, 0, "/m", "/d", "agentx")
+
+    def test_release_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp)
+            (release / "reference").mkdir()
+            (release / "server-source").mkdir()
+            (release / "build_server.py").write_text("")
+            (release / "server-source" / "manifest.json").write_text(
+                json.dumps({"InferenceX": "0" * 40})
+            )
+            key = self.config["key"]
+            (release / "reference" / f"{key}.json").write_text(json.dumps(self.config))
+            for role in ("prefill", "decode"):
+                derived = role_reference(self.config, role)
+                (release / "reference" / f"{derived['key']}.json").write_text(json.dumps(derived))
+            self.assertEqual(check_release(release, key), [3, 3, "agentx", 1])
+            derived["official"]["roles"]["agg"]["env"]["SGLANG_OPT_ERGO_PD_PACK"] = "off"
+            (release / "reference" / f"{derived['key']}.json").write_text(json.dumps(derived))
+            with self.assertRaises(RuntimeError):
+                check_release(release, key)
+
+    def test_layout(self) -> None:
+        layout = self.layout
+        self.assertEqual([w["nodes"] for w in layout["workers"]], [HOSTS[:1], HOSTS[1:]])
+        self.assertEqual((layout["router"]["host"], layout["client"]), (HOSTS[0], HOSTS[2]))
+        self.assertEqual(layout["physical_gpus"], 12)
+        dedicated = dict(self.config, dedicated_client=True, nodes=4)
+        spread = assign(dedicated, HOSTS + ["nvl72a-T04"], ADDRESSES.__getitem__)
+        self.assertEqual(spread["client"], "nvl72a-T04")
+        self.assertEqual(spread["allocated_gpus"], 16)
+        with self.assertRaises(RuntimeError):
+            assign(self.config, HOSTS[:2], ADDRESSES.__getitem__)
+
+    def test_router(self) -> None:
+        argv = router_argv(self.config, self.layout)
+        urls = argv[argv.index("--worker-urls") + 1 :]
+        self.assertEqual(urls, ["http://10.0.0.1:30000", "http://10.0.0.2:30000"])
+        self.assertEqual(argv[argv.index("--port") + 1], "8000")
+
+    def test_client_command(self) -> None:
+        cfg = self.config
+        env = {
+            **cfg["client_env"],
+            **cfg["official"]["benchmark"]["env"],
+            **endpoint_env(self.layout),
+            "TOKENIZER": os.environ["MODEL_DIR"],
+        }
+        replay = ReplayConfig.from_env(env, Path("/output"))
+        argv = replay_argv(replay, "agentx")
+        self.assertEqual(argv, pinned_argv(cfg, self.layout, "agentx", "/output/aiperf_artifacts"))
+        metrics = argv[argv.index("--server-metrics") + 1 : argv.index("--output-artifact-dir")]
+        self.assertEqual(
+            metrics, ["http://10.0.0.1:30000/metrics", "http://10.0.0.2:30000/metrics"]
+        )
+        self.assertEqual(argv[argv.index("--url") + 1], "http://10.0.0.1:8000")
+
+
+if __name__ == "__main__":
+    unittest.main()
