@@ -66,6 +66,14 @@ class LowBatchStackTest(unittest.TestCase):
             with self.subTest(block=block, env=env), self.assertRaisesRegex(ValueError, message):
                 render(stack(block, **env))
 
+    def test_wide_all_needs_t32(self) -> None:
+        wide = "SGLANG_OPT_ERGO_PE_WIDE_ALL"
+        cfg = render(stack(6, **{wide: "1"}))
+        self.assertEqual(cfg["official"]["roles"]["agg"]["env"][wide], "1")
+        for env in ({wide: "1", "SGLANG_OPT_ERGO_PE_T32_DEPTH": None}, {wide: "0"}):
+            with self.subTest(env=env), self.assertRaisesRegex(ValueError, "wide-all"):
+                render(stack(6, **env))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -105,6 +105,7 @@ ENV = {
     "SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS",
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
     "SGLANG_OPT_ERGO_PE_T32_DEPTH",
+    "SGLANG_OPT_ERGO_PE_WIDE_ALL",
     "SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV",
     "SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR",
     "SGLANG_OPT_ERGO_SP_PREFILL_BM128_ROWS",
@@ -220,6 +221,11 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and depth in ("6", "7")
             and int(depth) == args.get("speculative-dspark-block-size"),
             "PE T32 needs PE8 with T16 and a DS6 or DS7 depth equal to the block size",
+        )
+    if "SGLANG_OPT_ERGO_PE_WIDE_ALL" in patch:
+        check(
+            patch["SGLANG_OPT_ERGO_PE_WIDE_ALL"] == "1" and depth is not None,
+            "PE wide-all needs PE T32",
         )
     if "SGLANG_OPT_ERGO_TOP_P_SM103_RADIX" in patch:
         # SGLang ignores radix under local TP top-p; the measured radix rows kept the stock plan.
