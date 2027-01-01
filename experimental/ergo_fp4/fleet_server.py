@@ -1,0 +1,731 @@
+"""Launch, attest and supervise a fleet of SGLang workers behind one router.
+
+One process runs on each serving host. Global rank 0 also hosts the router and any KV store
+master, and publishes readiness for the whole fleet.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import importlib.util
+import ipaddress
+import json
+import os
+import resource
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import server as common
+
+Json = dict[str, Any]
+HERE = Path(__file__).resolve().parent
+require, publish, utc = common.require, common.publish, common.utc
+WORKER_PORT, ROUTER_PORT, STORE_PORT, STORE_METRICS = 30000, 8000, 50051, 9003
+SGL_ROUTER = "/opt/sglang/bin/sgl-router"
+BUCKETS = "router-buckets.json"
+
+
+def read(path: Path) -> Json:
+    return json.loads(path.read_bytes())
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def order(cfg: Json) -> list[str]:
+    return sorted(cfg["official"]["roles"], reverse=True)
+
+
+def lead(cfg: Json) -> str:
+    return order(cfg)[-1]
+
+
+def place(cfg: Json, hosts: list[str], ips: list[str]) -> Json:
+    """Assign consecutive hosts to each worker in role order."""
+    roles, fleet = cfg["official"]["roles"], cfg["official"]["ergo_fleet"]
+    require(len(hosts) == len(set(hosts)) == len(set(ips)) == cfg["nodes"], "host inventory")
+    for ip in ips:
+        address = ipaddress.IPv4Address(ip)
+        require(not (address.is_loopback or address.is_unspecified), "unroutable address")
+    workers, at = [], 0
+    for role in order(cfg):
+        width = roles[role]["nodes"]
+        for i in range(fleet["workers"][role]):
+            workers.append(
+                dict(
+                    role=role,
+                    idx=i,
+                    name=f"{role}{i}",
+                    first=at,
+                    nodes=hosts[at : at + width],
+                    ips=ips[at : at + width],
+                    head_ip=ips[at],
+                    port=WORKER_PORT,
+                )
+            )
+            at += width
+    require(
+        4 * at == cfg["physical_gpus"] and at + cfg["dedicated_client"] == len(hosts),
+        "fleet size",
+    )
+    return dict(ips=ips, workers=workers, router_ip=ips[0], router_port=ROUTER_PORT)
+
+
+def assignment(layout: Json, rank: int) -> tuple[Json, int]:
+    for w in layout["workers"]:
+        if w["first"] <= rank < w["first"] + len(w["nodes"]):
+            return w, rank - w["first"]
+    raise ValueError("rank outside the fleet")
+
+
+def store_of(cfg: Json) -> Json | None:
+    return cfg["official"]["ergo_fleet"].get("kvstore")
+
+
+def launch(cfg: Json, sha: str, layout: Json, rank: int, model: str, draft: str, mode: str) -> Json:
+    common.check_fingerprint(cfg)
+    w, local = assignment(layout, rank)
+    role = cfg["official"]["roles"][w["role"]]
+    single = {
+        **cfg,
+        "official": {**cfg["official"], "roles": {"agg": role}},
+        "physical_gpus": 4 * role["nodes"],
+    }
+    spec = common.launch_payload(single, sha, w["head_ip"], w["port"], local, model, draft, mode)
+    ip = w["ips"][local]
+    values = {
+        "{HOST_IP}": ip,
+        "{HEAD_IP}": w["head_ip"],
+        "{WORKER}": str(w["idx"]),
+        "{ROUTER_NOTIFY}": f"{layout['router_ip']}:{ROUTER_PORT + 1}",
+    }
+    store = store_of(cfg)
+    env = spec["env"]
+    if w["role"] == "prefill":
+        # Decode hosts are split evenly among the prefill workers.
+        lenders = [x for d in layout["workers"] if d["role"] == "decode" for x in d["ips"]]
+        share = len(lenders) // cfg["official"]["ergo_fleet"]["workers"]["prefill"]
+        values["{DECODE_HOSTS}"] = ",".join(lenders[w["idx"] * share : (w["idx"] + 1) * share])
+    if w["role"] != "agg":
+        env["MC_TCP_BIND_ADDRESS"] = ip
+    if store:
+        values["{KV_MASTER}"] = f"{layout['ips'][0]}:{STORE_PORT}"
+        if w["role"] in store["clients"]:
+            env.update(MC_TCP_BIND_ADDRESS=ip, MOONCAKE_LOCAL_HOSTNAME=ip)
+
+    def fill(text: str) -> str:
+        for key, value in values.items():
+            text = text.replace(key, value)
+        return text
+
+    spec.update(
+        argv=[fill(a) for a in spec["argv"]],
+        env={k: fill(v) for k, v in env.items()},
+        worker=w["name"],
+        role=w["role"],
+        global_rank=rank,
+        physical_gpus=cfg["physical_gpus"],
+    )
+    return spec
+
+
+def router_argv(cfg: Json, layout: Json) -> list[str]:
+    router = cfg["official"]["ergo_fleet"]["router"]
+    if router["kind"] == "pool":
+        # Relative paths keep the record independent of the release directory.
+        return [
+            "python3",
+            "-B",
+            "-u",
+            "fleet/pool_router.py",
+            router["policy"],
+            json.dumps(router["params"], sort_keys=True),
+            str(router.get("tokens_per_byte", 0.25)),
+        ]
+    if router["kind"] == "custom":
+        return [
+            "python3",
+            "-B",
+            "-u",
+            f"fleet/routers/{router['module']}.py",
+            json.dumps(router["params"], sort_keys=True),
+        ]
+    argv = [
+        SGL_ROUTER,
+        "--model-id",
+        common.MODEL,
+        "--no-tokenizer",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(ROUTER_PORT),
+        "--request-timeout-secs",
+        "14400",
+        "--stream-idle-timeout-secs",
+        "3600",
+        "--stale-request-timeout-secs",
+        "14400",
+        "--retry-max-attempts",
+        "1",
+        "--disable-circuit-breaker",
+        "--shutdown-drain-secs",
+        "0",
+        "--worker-urls",
+        *(f"http://{w['head_ip']}:{w['port']}" for w in layout["workers"]),
+        *router["args"],
+    ]
+    if "buckets" in router:
+        argv += ["--bucket-config", BUCKETS]
+    return argv
+
+
+def store_argv(cfg: Json, layout: Json, rank: int) -> Json:
+    """Commands of the KV store processes on one host. Binary paths are resolved at launch."""
+    store = store_of(cfg)
+    if not store:
+        return {}
+    w, local = assignment(layout, rank)
+    out: Json = {}
+    if rank == 0:
+        out["master"] = [
+            "mooncake_master",
+            f"--rpc_port={STORE_PORT}",
+            f"--metrics_port={STORE_METRICS}",
+            *store["master_args"],
+        ]
+    size = store["gib_per_rank"].get(w["role"], 0)
+    if size and not store["in_process"]:
+        out["providers"] = [
+            [
+                "fleet/kv_provider.py",
+                w["ips"][local],
+                f"{layout['ips'][0]}:{STORE_PORT}",
+                str(4 * size / store["segments"]),
+                store["protocol"],
+                store["devices"],
+            ]
+        ] * store["segments"]
+    return out
+
+
+def flag(argv: list[str], name: str) -> str:
+    return argv[argv.index("--" + name) + 1]
+
+
+def verify(run: Path, mode: str) -> Json:
+    cfg = read(run / "reference.json")
+    sha = digest(run / "reference.json")
+    layout = read(run / "layout.json")
+    hosts = (run / "nodes.txt").read_text().splitlines()
+    require(cfg["ergo_build"] == 1 and hosts == layout["hosts"], "unexpected deployment")
+    expected = place(cfg, hosts, layout["ips"])
+    require(all(layout[k] == v for k, v in expected.items()), "fleet placement mismatch")
+    count = cfg["physical_gpus"] // 4
+    first = read(run / "server-rank0.json")
+    model, draft = (
+        flag(first["argv"], "model-path"),
+        flag(first["argv"], "speculative-draft-model-path"),
+    )
+    source = read(run / "build-0.json")["source"]
+    variants = cfg["official"].get("ergo_deepgemm", {})
+    for rank in range(count):
+        name = f"server-rank{rank}"
+        spec, started = read(run / f"{name}.json"), read(run / f"{name}.started.json")
+        for key, value in launch(cfg, sha, layout, rank, model, draft, mode).items():
+            require(spec.get(key) == value, f"{name} spec mismatch in {key}")
+        proof = common.build_proof(run, rank, cfg["infx_revision"])
+        receipt = read(run / f"build-{rank}.json")
+        require(receipt["source"] == source, "server ranks used different sources")
+        require(started["build"] == proof == spec["build"], "rank build evidence mismatch")
+        require(
+            all(spec["infrastructure"][k] == proof[k] for k in common.BUILD_KEYS),
+            "launch commit",
+        )
+        variant = common.deepgemm_proof(receipt, variants.get(spec["role"]))
+        require(
+            variant == spec.get("deepgemm", {}) == started.get("deepgemm", {}),
+            "DeepGEMM evidence",
+        )
+        require(
+            spec.get("store", {}) == store_argv(cfg, layout, rank),
+            f"{name} KV store mismatch",
+        )
+        if mode == "native":
+            require(
+                started.get("native_limits") == common.native_limits(spec["env"]),
+                f"{name} native limits",
+            )
+        require(
+            spec["hostname"] == hosts[rank] == started["hostname"]
+            and spec["slurm_job_id"] == started["slurm_job_id"] == first["slurm_job_id"]
+            and started["pid"] > 0
+            and started["global_rank"] == rank
+            and started["mode"] == mode
+            and started["argv_verified"] is True
+            and started["config_sha256"] == sha
+            and started["simulation"]
+            == common.simulation(spec["env"])
+            == common.simulation(first["env"]),
+            f"{name} attestation mismatch",
+        )
+        if spec["rank"]:
+            continue
+        argv = spec["argv"]
+        fields = read(run / "workers" / spec["worker"] / "server_info.before.json")["fields"]
+        wanted = dict(
+            served_model_name=common.MODEL,
+            speculative_algorithm="DSPARK",
+            model_path=model,
+            speculative_draft_model_path=draft,
+            speculative_draft_model_revision=common.DRAFT_REVISION,
+            speculative_dspark_block_size=int(flag(argv, "speculative-dspark-block-size")),
+            tp_size=int(flag(argv, "tensor-parallel-size")),
+            ep_size=int(flag(argv, "expert-parallel-size")),
+            dtype="bfloat16",
+            enable_fp32_lm_head=True,
+            kv_cache_dtype="fp8_e4m3",
+        )
+        if spec["role"] != "agg":
+            wanted["disaggregation_mode"] = spec["role"]
+        for key, value in wanted.items():
+            require(
+                fields.get(key) == value,
+                f"{spec['worker']} server_info mismatch in {key}",
+            )
+    router, plan = read(run / "router.json"), cfg["official"]["ergo_fleet"]["router"]
+    require(
+        router["argv"] == router_argv(cfg, layout)
+        and router["slurm_job_id"] == first["slurm_job_id"]
+        and router["hostname"] == hosts[0]
+        and router["pid"] > 0,
+        "router evidence mismatch",
+    )
+    if plan["kind"] != "sgl-router":
+        require(router["sha256"] == plan["sha256"], "router code mismatch")
+    elif "buckets" in plan:
+        require(read(run / BUCKETS) == plan["buckets"], "router buckets mismatch")
+    return dict(
+        point=cfg["key"],
+        mode=mode,
+        servers=count,
+        workers=len(layout["workers"]),
+        block_size=int(flag(first["argv"], "speculative-dspark-block-size")),
+        slurm_job_id=first["slurm_job_id"],
+        simulation=common.simulation(first["env"]),
+        config_sha256=sha,
+        launch_verified=True,
+        build_source=source,
+    )
+
+
+def spawn(argv: list[str], log: Path, **kwargs: Any) -> subprocess.Popen[bytes]:
+    with log.open("xb") as out:
+        return subprocess.Popen(
+            argv, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, **kwargs
+        )
+
+
+def wait_for(test: Any, seconds: float, what: str, signals: list[int], procs: list[Any]) -> None:
+    deadline = time.monotonic() + seconds
+    while not test():
+        if signals or any(p.poll() is not None for p in procs):
+            raise RuntimeError(f"interrupted while waiting for {what}")
+        if time.monotonic() > deadline:
+            raise TimeoutError(what)
+        time.sleep(1)
+
+
+def listening(ip: str, port: int) -> bool:
+    try:
+        socket.create_connection((ip, port), 3).close()
+        return True
+    except OSError:
+        return False
+
+
+def store_env(store: Json, ip: str) -> dict[str, str]:
+    # Store processes keep the image environment, without transport settings of the engines.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MC_", "MOONCAKE_"))}
+    return {
+        **common.launch_env({"env": {}}, env),
+        "MC_TCP_BIND_ADDRESS": ip,
+        **store["provider_env"],
+    }
+
+
+def start_store(
+    run: Path, cfg: Json, layout: Json, rank: int, signals: list[int], procs: list[Any]
+) -> None:
+    store = store_of(cfg)
+    if not store:
+        return
+    for limit, value in (
+        (resource.RLIMIT_NOFILE, 1048576),
+        (resource.RLIMIT_MEMLOCK, resource.RLIM_INFINITY),
+    ):
+        try:
+            resource.setrlimit(limit, (value, value))
+        except (ValueError, OSError):
+            pass
+    plan = store_argv(cfg, layout, rank)
+    if "master" in plan:
+        home = Path(importlib.util.find_spec("mooncake").submodule_search_locations[0])
+        procs.append(
+            spawn(
+                [str(home / plan["master"][0]), *plan["master"][1:]],
+                run / "kvstore-master.log",
+                env=store_env(store, layout["ips"][0]),
+            )
+        )
+    wait_for(
+        lambda: listening(layout["ips"][0], STORE_PORT), 900, "KV store master", signals, procs
+    )
+    if not store["deferred"]:
+        mount_store(run, cfg, layout, rank, signals, procs)
+        count = cfg["physical_gpus"] // 4
+        wait_for(
+            lambda: all((run / f"kvstore-{i}.ready").exists() for i in range(count)),
+            1800,
+            "peer KV store providers",
+            signals,
+            procs,
+        )
+
+
+def mount_store(
+    run: Path, cfg: Json, layout: Json, rank: int, signals: list[int], procs: list[Any]
+) -> None:
+    env = store_env(store_of(cfg), layout["ips"][rank])
+    marks = []
+    for i, (script, *args) in enumerate(store_argv(cfg, layout, rank).get("providers", [])):
+        marks.append(Path(os.environ["TMPDIR"]) / f"provider{i}.up")
+        procs.append(
+            spawn(
+                [sys.executable, "-B", str(HERE / script), *args, str(marks[-1])],
+                run / f"kvstore-{rank}-{i}.log",
+                env=env,
+            )
+        )
+    wait_for(lambda: all(m.exists() for m in marks), 900, "KV store providers", signals, procs)
+    (run / f"kvstore-{rank}.ready").touch()
+
+
+def store_mounted(run: Path, cfg: Json) -> bool:
+    return not store_of(cfg) or all(
+        (run / f"kvstore-{i}.ready").exists() for i in range(cfg["physical_gpus"] // 4)
+    )
+
+
+def start_router(
+    run: Path, cfg: Json, layout: Json, job: str, host: str, signals: list[int]
+) -> Any:
+    plan = cfg["official"]["ergo_fleet"]["router"]
+    argv = router_argv(cfg, layout)
+    env = {
+        **common.launch_env({"env": {}}, os.environ),
+        "RUST_LOG": "info",
+        "FLEET_RUN": str(run),
+    }
+    if plan["kind"] != "sgl-router":
+        files = [HERE / argv[3]]
+        if plan["kind"] == "pool":
+            files.append(HERE / f"fleet/policies/{plan['policy']}.py")
+        sums = {f.name: digest(f) for f in files}
+        command = [sys.executable, *argv[1:3], str(files[0]), *argv[4:]]
+    else:
+        sums = {"sgl-router": digest(Path(SGL_ROUTER))}
+        command = argv
+        if "buckets" in plan:
+            (run / BUCKETS).write_text(json.dumps(plan["buckets"]))
+    proc = spawn(command, run / "router.log", cwd=run, env=env)
+    publish(
+        run / "router.json",
+        dict(argv=argv, sha256=sums, pid=proc.pid, hostname=host, slurm_job_id=job),
+    )
+
+    def up() -> bool:
+        try:
+            models = json.loads(common.get(layout["router_ip"], ROUTER_PORT, "v1/models") or b"{}")
+        except ValueError:
+            return False
+        return any(m.get("id") == common.MODEL for m in models.get("data", []))
+
+    try:
+        wait_for(up, 600, "router readiness", signals, [proc])
+    except BaseException:
+        common.terminate_group(proc)
+        raise
+    return proc
+
+
+def gather(run: Path, layout: Json, stage: str) -> None:
+    scrapes = {
+        f"http://{w['head_ip']}:{w['port']}/metrics": (
+            run / "workers" / w["name"] / f"metrics.{stage}.prom"
+        ).read_text()
+        for w in layout["workers"]
+    }
+    publish(run / f"metrics.{stage}.json", json.dumps(scrapes).encode())
+
+
+def supervise(
+    run: Path,
+    cfg: Json,
+    layout: Json,
+    spec: Json,
+    proc: Any,
+    helpers: list[Any],
+    signals: list[int],
+    result: Json,
+) -> None:
+    rank, count = spec["global_rank"], cfg["physical_gpus"] // 4
+    w, local = assignment(layout, rank)
+    home = run / "workers" / w["name"]
+    checks = spec["health_check"]
+    deadline = time.monotonic() + checks["interval_seconds"] * checks["max_attempts"]
+    probe, confirmed = 0.0, False
+    deferred = bool((store_of(cfg) or {}).get("deferred"))
+
+    def alive() -> None:
+        if signals:
+            raise InterruptedError(f"signal {signals[0]}")
+        if any(p.poll() is not None for p in (proc, *helpers)):
+            raise RuntimeError("engine or helper exited early")
+        if any((run / f"server-rank{i}.failed").exists() for i in range(count)):
+            raise RuntimeError("failed server rank")
+
+    while True:
+        alive()
+        now = time.monotonic()
+        if not confirmed:
+            if now >= deadline:
+                raise TimeoutError("SGLang startup timeout")
+            if deferred and (home / "ready").exists():
+                # Segments mounted after loading do not compete with it for host memory.
+                mount_store(run, cfg, layout, rank, signals, helpers)
+                deferred = False
+            if local == 0 and now >= probe:
+                probe = now + checks["interval_seconds"]
+                ready = home / "ready"
+                if not ready.exists():
+                    started = all(
+                        (run / f"server-rank{w['first'] + i}.started.json").is_file()
+                        for i in range(len(w["nodes"]))
+                    )
+                    if started and common.ready(home, spec, w["head_ip"], w["port"]):
+                        publish(ready, dict(worker=w["name"]))
+                if (
+                    rank == 0
+                    and all(
+                        (run / "workers" / x["name"] / "ready").exists() for x in layout["workers"]
+                    )
+                    and store_mounted(run, cfg)
+                ):
+                    helpers.append(
+                        start_router(
+                            run,
+                            cfg,
+                            layout,
+                            spec["slurm_job_id"],
+                            spec["hostname"],
+                            signals,
+                        )
+                    )
+                    gather(run, layout, "before")
+                    publish(run / "server-mode.json", verify(run, spec["mode"]))
+                    publish(
+                        run / "server.ready",
+                        dict(
+                            host=layout["router_ip"],
+                            port=ROUTER_PORT,
+                            model=common.MODEL,
+                            point=spec["point"],
+                            mode=spec["mode"],
+                            servers=count,
+                        ),
+                    )
+            confirmed = (run / "server.ready").is_file()
+            if confirmed:
+                result["ready_seen_utc"] = utc()
+        if (run / "server.stop").exists():
+            require(confirmed or (run / "server.ready").is_file(), "stop before readiness")
+            break
+        time.sleep(1)
+    result.update(stop_seen_utc=utc(), alive_at_stop=True)
+    if local == 0:
+        result["post_metrics"] = common.capture(home, spec, w["head_ip"], w["port"], "after")
+    publish(run / f"server-rank{rank}.alive.json", result)
+    limit = time.monotonic() + 50
+    while not all((run / f"server-rank{i}.alive.json").is_file() for i in range(count)):
+        if signals or time.monotonic() >= limit:
+            raise TimeoutError("shutdown barrier incomplete")
+        time.sleep(0.25)
+    if rank == 0:
+        try:
+            gather(run, layout, "after")
+            publish(run / "server.snapshots.done", {"post_metrics": True})
+        except OSError:
+            publish(run / "server.snapshots.done", {"post_metrics": False})
+
+
+def serve(opt: argparse.Namespace) -> None:
+    rank, job, run = (
+        int(os.environ["SLURM_PROCID"]),
+        os.environ["SLURM_JOB_ID"],
+        opt.run_dir,
+    )
+    prefix = f"server-rank{rank}"
+    node = socket.gethostname().split(".")[0]
+    signals: list[int] = []
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda n, f: signals.append(n))
+    result: Json = dict(
+        global_rank=rank,
+        hostname=node,
+        slurm_job_id=job,
+        start_utc=utc(),
+        alive_at_stop=False,
+    )
+    proc, helpers = None, []
+    try:
+        cfg, layout = read(run / "reference.json"), read(run / "layout.json")
+        sha = digest(run / "reference.json")
+        require(sha == digest(opt.config), "reference differs from verified batch release")
+        spec = launch(cfg, sha, layout, rank, opt.model, opt.draft, opt.mode)
+        require(
+            spec["point"] == os.environ["POINT"]
+            and layout["hosts"][rank] == node
+            and layout["ips"][rank] == socket.gethostbyname(node)
+            and cfg["physical_gpus"] == 4 * int(os.environ["SERVERS"]),
+            "server placement mismatch",
+        )
+        require(
+            not any((run / f).exists() for f in ("server.ready", "server.stop", f"{prefix}.json")),
+            "stale run",
+        )
+        for path in (opt.model, opt.draft):
+            require(Path(path, "config.json").is_file(), "missing local model config")
+        parent = {k: v for k, v in os.environ.items() if not k.startswith(("MC_", "MOONCAKE_"))}
+        env = common.launch_env(spec, parent)
+        receipt = read(run / f"build-{rank}.json")
+        require(
+            read(HERE / "server-source/manifest.json") == receipt["source"],
+            "wrong source bundle",
+        )
+        require(
+            receipt["build_script_sha256"] == digest(HERE / "build_server.py"),
+            "wrong builder",
+        )
+        spec["build"] = common.build_proof(run, rank, cfg["infx_revision"])
+        variant = common.deepgemm_proof(
+            receipt, cfg["official"].get("ergo_deepgemm", {}).get(spec["role"])
+        )
+        if variant:
+            spec["deepgemm"] = variant
+        store = store_argv(cfg, layout, rank)
+        if store:
+            spec["store"] = store
+        keys = (
+            "HF_HUB_OFFLINE",
+            "HOME",
+            "TMPDIR",
+            "XDG_CACHE_HOME",
+            *common.BUILD_KEYS,
+            "CUDA_VERSION",
+            "CUDA_VISIBLE_DEVICES",
+        )
+        spec.update(
+            hostname=node,
+            slurm_job_id=job,
+            head=opt.head,
+            inherited_keys=sorted(
+                k for k in env if k.startswith(("SGLANG_", "NCCL_")) and k not in spec["env"]
+            ),
+            cpus_allowed=sorted(os.sched_getaffinity(0)),
+            script_sha256=digest(Path(__file__)),
+            infrastructure={k: env[k] for k in keys if k in env},
+        )
+        publish(run / f"{prefix}.json", spec)
+        with (run / f"{prefix}.gpu.json").open("xb") as out:
+            subprocess.run(
+                ["python3", "-B", str(HERE / "server.py"), "gpu-check"],
+                stdout=out,
+                env=env,
+                timeout=240,
+                check=True,
+            )
+        start_store(run, cfg, layout, rank, signals, helpers)
+        if signals or (run / "server.stop").exists():
+            raise InterruptedError("cancelled before launch")
+        w, local = assignment(layout, rank)
+        if local == 0:
+            (run / "workers" / w["name"]).mkdir(parents=True)
+        # The scorer reads engine metadata from the first generating worker.
+        log = "server.log" if w["name"] == lead(cfg) + "0" and local == 0 else f"{prefix}.log"
+        proc = spawn(spec["argv"], run / log, env=env)
+        result.update(common.attest(spec, proc.pid))
+        publish(run / f"{prefix}.started.json", result)
+        supervise(run, cfg, layout, spec, proc, helpers, signals, result)
+        result["status"] = "STOP_REQUESTED"
+    except BaseException as exc:
+        result.update(status="FAILED", error=type(exc).__name__)
+        publish(run / f"{prefix}.failed", result)
+        raise
+    finally:
+        for helper in helpers:
+            try:
+                os.killpg(helper.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        if proc is not None:
+            result["engine_returncode"] = common.terminate_group(proc)
+        for helper in helpers:
+            try:
+                helper.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(helper.pid, signal.SIGKILL)
+                helper.wait(timeout=15)
+        result["signals"] = signals
+        publish(run / f"{prefix}.exit.json", result)
+
+
+def role_of(config: Path, rank: int) -> str:
+    cfg = read(config)
+    for role in order(cfg):
+        width = (
+            cfg["official"]["roles"][role]["nodes"] * cfg["official"]["ergo_fleet"]["workers"][role]
+        )
+        if rank < width:
+            return role
+        rank -= width
+    raise ValueError("rank outside the fleet")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if sys.argv[1] == "role":
+        print(role_of(Path(sys.argv[2]), int(sys.argv[3])))
+    elif sys.argv[1] == "place":
+        target = Path(sys.argv[2])
+        current = read(target / "layout.json")
+        hosts = current["hosts"]
+        current.update(
+            place(
+                read(target / "reference.json"),
+                hosts,
+                [socket.gethostbyname(h) for h in hosts],
+            )
+        )
+        (target / "layout.json").write_text(json.dumps(current, indent=2) + "\n")
+    else:
+        raise SystemExit("usage: fleet_server.py role CONFIG RANK | place RUN")

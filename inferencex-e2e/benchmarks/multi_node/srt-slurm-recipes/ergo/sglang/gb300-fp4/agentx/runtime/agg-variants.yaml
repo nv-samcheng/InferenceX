@@ -1,0 +1,386 @@
+schema: 2
+base:
+  name: ergo-fp4-gb300-sglang-agentx-agg
+  identity:
+    model: {}
+    container: {}
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+  slurm:
+    time_limit: '6:00:00'
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  frontend:
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  roles:
+    agg:
+      env:
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        SGLANG_ERGO_FUSE_QK_NORM: '1'
+        SGLANG_ERGO_FUSE_ROUTE_PAD_MASK: '1'
+        SGLANG_DSPARK_OVERLAP_COMMIT_PROJ: '1'
+        OMP_NUM_THREADS: '8'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        EP_DISABLE_GIN: '1'
+        PYTORCH_ALLOC_CONF: graph_capture_record_stream_reuse:True,expandable_segments:True
+        SGLANG_RAGGED_VERIFY_MODE: static
+        SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN: '0'
+        SGLANG_MAX_NEW_TOKENS_LIMIT: '131072'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
+        SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2048'
+        SGLANG_TRTLLM_MHA_ENCODER_VERIFY_KV_SPLITS: '32'
+        SGLANG_TRTLLM_MHA_FULL_ATTN_KV_SPLITS: '32'
+        SGLANG_TRTLLM_MHA_FULL_ATTN_KV_SPLITS_MIN_BS: '1'
+        SGLANG_TRTLLM_MHA_PRIMS_TS_TARGET: '1'
+        SGLANG_ERGO_FUSE_QK_NORM_ROPE_KV: '1'
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: rust
+        SGLANG_OPT_ERGO_ROUTER_GEMV: '1'
+        SGLANG_OPT_ERGO_FUSE_FFN_OUT_NORMS: '1'
+        SGLANG_OPT_SPEC_VERIFY_FAST_PROBS: '1'
+        SGLANG_OPT_ERGO_AR_NORM_FUSION: '1'
+        SGLANG_OPT_DFLASH_AR_NORM_FUSION: '1'
+        SGLANG_OPT_TRTLLM_MHA_META_PAGE_PARALLEL: '1'
+        SGLANG_OPT_AIR_TOP_P_SPLIT_APPLY: '1'
+        SGLANG_OPT_DSPARK_STATIC_COMMIT_PROJ_OVERLAP: '1'
+        SGLANG_OPT_DSPARK_SIM_BONUS_FROM_ACCEPT_PROBS: '1'
+        SGLANG_OPT_ERGO_ROUTER_GEMV_FLAT: '1'
+        SGLANG_OPT_ERGO_ROUTER_GEMV_FLAT_SLICES_PER_CTA: '2'
+        SGLANG_OPT_ERGO_ROUTER_GEMV_FLAT_STAGE_W: '1'
+        SGLANG_OPT_ERGO_AR_NORM_TRIGGER_AFTER_PUSH: '1'
+        SGLANG_OPT_ERGO_QKV_GEMM_EPILOGUE: '1'
+        SGLANG_OPT_ERGO_QKV_GEMM_EARLY_TRIGGER: '1'
+        SGLANG_OPT_ERGO_UP_RELU2_EPILOGUE: '1'
+        SGLANG_OPT_ERGO_UP_RELU2_EARLY_TRIGGER: '1'
+        SGLANG_OPT_LOGITS_NVLINK_GATHER: '1'
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT: '1'
+        SGLANG_TRTLLM_MHA_PRIMS_TS_SWA: '1'
+        SGLANG_OPT_DSPARK_COMMIT_PROJ_GREEN: '1'
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_REDUCER: wide:trigger=1
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_EARLY_TRIGGER: '1'
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_PDL: '1'
+        SGLANG_OPT_SWA_KV_CACHE_DTYPE: bf16
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_STRICT: '1'
+        SGLANG_ATTN_BF16Q_FP8KV_TRANSFORM: k_only
+        SGLANG_ATTN_Q_BF16_STRICT: '1'
+        SGLANG_ERGO_PREFILL_SEQ_PARALLEL: '1'
+        SGLANG_ERGO_SEQ_PARALLEL_MULTIMEM: '1'
+        SGLANG_ERGO_MEGAMOE_IMPL: deepgemm
+        SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL: '1'
+        SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '3840'
+        NCCL_MIN_NCHANNELS: '64'
+        SGLANG_ERGO_TOKEN_CACHE_MAX_TOKENS: '24000000'
+        SGLANG_OPT_DSPARK_VOCAB_PARALLEL_DRAFT: '1'
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_BF16_SPLITS: vts
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_BF16_STAGES: auto
+        SGLANG_REDUCTION_FP32_STRICT: '1'
+        SGLANG_OPT_ERGO_AR_NORM_FUSION_MAX_TOKENS: '128'
+        SGLANG_OPT_ERGO_MEGA_MOE_ROUTE_SIDE_STREAM: '1'
+        SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS_GRAPH_ALIAS: '1'
+        SGLANG_OPT_ERGO_TRITON_PDL: '1'
+        SGLANG_OPT_ERGO_SHARED_AR_SPLIT_PHASE: '1'
+        SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M: '19'
+        SGLANG_OPT_ERGO_GB_WIDE_ROWS: '1'
+        SGLANG_OPT_TRTLLM_MHA_FULL_ATTN_KV_SPLITS_TABLE: auto
+        SGLANG_OPT_ERGO_AR_NORM_TWO_SHOT_MIN_ROWS_ATTN: '17'
+        SGLANG_OPT_ERGO_AR_NORM_TWO_SHOT_TRIGGER_AFTER_PUSH: '1'
+        DG_MEGA_MOE_SIMT_PULL: '1'
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_TG_BS: vt
+        SGLANG_OPT_ERGO_VERIFY_QK_ROPE_KV_MIN_ROWS: '128'
+        SGLANG_OPT_ERGO_VERIFY_QK_ROPE_KV_ROWS: '1'
+        SGLANG_OPT_BQV_VERIFY: '1'
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_PADDED_ROWS: '1'
+        SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+        SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+        SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER: '1'
+        SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS: '4096'
+        SGLANG_ERGO_SP_REPLICATED_SHARED: '1'
+        SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV: '5'
+        SGLANG_OPT_ERGO_SP_PREFILL_GRAPH: '1'
+        SGLANG_OPT_ERGO_TP_EXPERTS: '1'
+      args:
+        served-model-name: Amazon-FMR/Ergo
+        load-format: safetensors
+        dtype: bfloat16
+        enable-fp32-lm-head: true
+        enable-shared-experts-attn-tp: true
+        kv-cache-dtype: fp8_e4m3
+        attention-backend: trtllm_mha
+        context-length: 1048576
+        json-model-override-args: '{"max_position_embeddings":1048576}'
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        prefill-max-requests: 8
+        disable-prefill-cuda-graph: false
+        speculative-algorithm: DSPARK
+        speculative-draft-model-path: Amazon-FMR/Ergo-dspark
+        speculative-draft-model-revision: dd6ea892381880c614a3b6167efb37ebd6dc781f
+        speculative-draft-load-format: safetensors
+        stream-interval: 20
+        schedule-policy: fcfs
+        tokenizer-worker-num: 8
+        enable-metrics-for-all-schedulers: true
+        enable-cache-report: true
+        log-level: info
+        random-seed: 42
+        watchdog-timeout: 3600
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        swa-kv-cache-dtype: bf16
+        moe-runner-backend: deep_gemm
+        moe-a2a-backend: megamoe
+        deepep-v2-mode: direct
+        mem-fraction-static: 0.9
+        enable-prefill-delayer: false
+        speculative-dspark-block-size: 7
+        prefill-decode-interval-min-bs: 2
+        disable-attn-tp-gather: true
+        cuda-graph-backend-prefill: breakable
+        cuda-graph-max-bs-prefill: 6144
+        cuda-graph-bs-prefill:
+        - 4
+        - 8
+        - 12
+        - 16
+        - 20
+        - 24
+        - 28
+        - 32
+        - 48
+        - 64
+        - 80
+        - 96
+        - 112
+        - 128
+        - 144
+        - 160
+        - 176
+        - 192
+        - 208
+        - 224
+        - 240
+        - 256
+        - 288
+        - 320
+        - 352
+        - 384
+        - 416
+        - 448
+        - 480
+        - 512
+        - 576
+        - 640
+        - 704
+        - 768
+        - 832
+        - 896
+        - 960
+        - 1024
+        - 1280
+        - 1536
+        - 1792
+        - 2047
+        - 2048
+        - 2304
+        - 2560
+        - 2816
+        - 3072
+        - 3328
+        - 3584
+        - 3840
+        - 4095
+        - 4096
+        - 4608
+        - 5120
+        - 5632
+        - 6144
+  sbatch_directives:
+    mem: '0'
+  srun_options:
+    mem: '0'
+  benchmark:
+    env:
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"thinking":true},"temperature":1,"top_p":0.99}'
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+override_fleetc14pausepool:
+  frontend:
+    type: sglang-router
+  roles:
+    agg:
+      nodes: 4
+      env:
+        SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '112'
+        SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '98'
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MOONCAKE_DEVICE: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
+        MOONCAKE_MASTER: '{KV_MASTER}'
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_TE_META_DATA_SERVER: P2PHANDSHAKE
+        SGLANG_ERGO_LONG_TEXT_THREADS: '4'
+        SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS: '64'
+        SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+        SGLANG_OPT_DSPARK_FUSED_MARKOV_STEP: '1'
+        SGLANG_OPT_ERGO_ATTN_CHAIN: '1'
+        SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS: '32'
+        SGLANG_OPT_ERGO_DECODE_PAUSE: newestfirst,period=8,maxpause=45,hard_pause=60,step_ms=1:4.61/2:6.18/3:7.63/4:8.52/5:9.25/6:10.07/7:10.76/8:11.36,prefill_us=14,tps=4.07
+        SGLANG_OPT_ERGO_FUSED_MARKOV_MAX_BS: '1'
+        SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK: '1'
+        SGLANG_OPT_ERGO_SIDE_GLUE: '1'
+        SGLANG_OPT_ERGO_TOP_P_SM103_RADIX: '1'
+        SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO: '1'
+        SGLANG_OPT_ERGO_TP_EXPERTS_FRONT: auto
+        SGLANG_OPT_ERGO_TP_EXPERTS_MAX_ROWS: '64'
+        SGLANG_OPT_ERGO_TP_EXPERTS_SCHED: '1'
+        SGLANG_OPT_FREEZE_ENV_READS: '1'
+        SGLANG_OPT_SCHEDULER_SHM_SYNC: '1'
+        SGLANG_OPT_SCHEDULER_SHM_SYNC_LEADER_TCP: '1'
+        SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST: '1'
+      args:
+        swa-full-tokens-ratio: 0.02
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+        prefill-decode-interval: 1
+        enable-unified-cache-external-linker: true
+        min-free-slots-delay: 1
+        unified-cache-external-linker-backend: mooncake
+        unified-cache-external-linker-config: '{"enable_group_semantics": false, "linker_load_threads": 8, "linker_offload_chunk_pages":
+          256, "linker_prefetch_chunk_pages": 256, "linker_swa_tail_pages": 8, "linker_trace": true, "load_mode":
+          "prefetch", "prefetch_policy": "wait_complete"}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 1520GB
+    placement:
+      node: dedicated
+override_fleetc17slackpool:
+  frontend:
+    type: sglang-router
+  roles:
+    agg:
+      nodes: 4
+      env:
+        SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '192'
+        SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '168'
+        SGLANG_LOG_ERGO_NATIVE_LIMITS: '1'
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MOONCAKE_DEVICE: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
+        MOONCAKE_MASTER: '{KV_MASTER}'
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_TE_META_DATA_SERVER: P2PHANDSHAKE
+        SGLANG_ERGO_LONG_TEXT_THREADS: '4'
+        SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS: '64'
+        SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+        SGLANG_OPT_DSPARK_FUSED_MARKOV_STEP: '1'
+        SGLANG_OPT_ERGO_ATTN_CHAIN: '1'
+        SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS: '32'
+        SGLANG_OPT_ERGO_DECODE_PAUSE: slackpair,period=8,sync_every=16,gate=1.69,maxpause=45,hard_pause=60,step_ms=1:4.63/2:6.22/3:7.69/4:8.60/5:9.35/6:10.18/7:10.90/8:11.51,prefill_ms=20,prefill_us=12,attn_ns=0.03,tps=4.07
+        SGLANG_OPT_ERGO_FUSED_MARKOV_MAX_BS: '1'
+        SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK: '1'
+        SGLANG_OPT_ERGO_SIDE_GLUE: '1'
+        SGLANG_OPT_ERGO_TOP_P_SM103_RADIX: '1'
+        SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO: '1'
+        SGLANG_OPT_ERGO_TP_EXPERTS_FRONT: auto
+        SGLANG_OPT_ERGO_TP_EXPERTS_MAX_ROWS: '64'
+        SGLANG_OPT_ERGO_TP_EXPERTS_SCHED: '1'
+        SGLANG_OPT_FREEZE_ENV_READS: '1'
+        SGLANG_OPT_SCHEDULER_SHM_SYNC: '1'
+        SGLANG_OPT_SCHEDULER_SHM_SYNC_LEADER_TCP: '1'
+        SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST: '1'
+      args:
+        swa-full-tokens-ratio: 0.03
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        prefill-decode-interval: 1
+        enable-unified-cache-external-linker: true
+        min-free-slots-delay: 1
+        unified-cache-external-linker-backend: mooncake
+        unified-cache-external-linker-config: '{"enable_group_semantics": false, "linker_load_threads": 8, "linker_offload_chunk_pages":
+          256, "linker_prefetch_chunk_pages": 256, "linker_swa_tail_pages": 8, "linker_trace": true, "load_mode":
+          "prefetch", "prefetch_policy": "wait_complete"}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 1960GB
+    placement:
+      node: dedicated
+override_fleetc42midtail:
+  frontend:
+    type: sglang-router
+  roles:
+    agg:
+      nodes: 6
+      env:
+        SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '192'
+        SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '168'
+        SGLANG_LOG_ERGO_NATIVE_LIMITS: '1'
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MOONCAKE_DEVICE: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
+        MOONCAKE_MASTER: '{KV_MASTER}'
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_TE_META_DATA_SERVER: P2PHANDSHAKE
+        SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS: '64'
+        SGLANG_OPT_ERGO_ATTN_CHAIN: qkv,swa
+        SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS: '16'
+        SGLANG_OPT_ERGO_OWNER_TAIL: '1'
+        SGLANG_OPT_ERGO_TP_EXPERTS_MAX_ROWS: '64'
+      args:
+        swa-full-tokens-ratio: 0.03
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        prefill-decode-interval: 1
+        enable-unified-cache-external-linker: true
+        min-free-slots-delay: 1
+        unified-cache-external-linker-backend: mooncake
+        unified-cache-external-linker-config: '{"enable_group_semantics": false, "linker_load_threads": 8, "linker_offload_chunk_pages":
+          256, "linker_prefetch_chunk_pages": 256, "linker_swa_tail_pages": 8, "linker_trace": true, "load_mode":
+          "prefetch", "prefetch_policy": "wait_complete"}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 2400GB
+    placement:
+      node: dedicated
+override_tp8c25gatepause:
+  frontend:
+    type: sglang
+  roles:
+    agg:
+      nodes: 2
+      env:
+        SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '192'
+        SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS: '168'
+        SGLANG_HICACHE_SWA_HOST_RATIO: '0.32'
+        SGLANG_LOG_ERGO_NATIVE_LIMITS: '1'
+        SGLANG_OPT_TAIL_BUDGET_GATE: k=6,k_low=5,low_frac=0.9,margin=0.2,budget=0.085,graph_max=6144,e_fix=34,e_floor=64,scale=0.85
+        SGLANG_OPT_ERGO_DECODE_PAUSE: dual,cap=5,ib=0.06,fill=3,maxpause=100,step_scale=0.8
+        SGLANG_OPT_ERGO_TP_EXPERTS_MAX_ROWS: '128'
+        SGLANG_OPT_ERGO_ATTN_CHAIN: qkv,swa,shared
+        SGLANG_OPT_ERGO_OWNER_TAIL: '1'
+        SGLANG_OPT_ERGO_CTX_FA4: '8'
+        SGLANG_OPT_ERGO_TP_EXPERTS_FRONT: fused
+      args:
+        swa-full-tokens-ratio: 0.02
+        max-running-requests: 20
+        cuda-graph-max-bs-decode: 20
+        prefill-decode-interval: 64
+        enable-hierarchical-cache: true
+        hicache-size: 115
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 920GB

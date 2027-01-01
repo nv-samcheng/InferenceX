@@ -1,0 +1,117 @@
+ergo-fp4-gb300-sglang-agentic-dspark-review-agg:
+  image: lmsysorg/sglang:ergo-optimization-gb300-fab0560@sha256:6abf22b5698bfb1aa7ee56789f548368e3a715be6e3fa67534d960b53e93ecf0
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: sglang
+  multinode: true
+  disagg: false
+  srt-recipe-dir: ergo/sglang/gb300-fp4/agentx/runtime
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: draft_model
+        kv-offloading: dram
+        kv-offload-backend:
+          name: mooncake
+        conc-list:
+        - 14
+        srt-recipe: agg-variants.yaml:override_fleetc14pausepool
+        worker:
+          num-worker: 2
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: false
+      - spec-decoding: draft_model
+        kv-offloading: dram
+        kv-offload-backend:
+          name: mooncake
+        conc-list:
+        - 17
+        srt-recipe: agg-variants.yaml:override_fleetc17slackpool
+        worker:
+          num-worker: 2
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: false
+      - spec-decoding: draft_model
+        kv-offloading: dram
+        kv-offload-backend:
+          name: mooncake
+        conc-list:
+        - 42
+        srt-recipe: agg-variants.yaml:override_fleetc42midtail
+        worker:
+          num-worker: 3
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: false
+      - spec-decoding: draft_model
+        kv-offloading: dram
+        kv-offload-backend:
+          name: hicache
+        conc-list:
+        - 25
+        srt-recipe: agg-variants.yaml:override_tp8c25gatepause
+        worker:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: false
+ergo-fp4-gb300-sglang-agentic-dspark-review-disagg:
+  image: lmsysorg/sglang:ergo-optimization-gb300-fab0560@sha256:6abf22b5698bfb1aa7ee56789f548368e3a715be6e3fa67534d960b53e93ecf0
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: sglang
+  multinode: true
+  disagg: true
+  srt-recipe-dir: ergo/sglang/gb300-fp4/agentx/runtime
+  kv-p2p-transfer: mooncake
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: draft_model
+        kv-offloading: dram
+        kv-offload-backend:
+          name: hicache
+        conc-list:
+        - 190
+        srt-recipe: disagg-variants.yaml:override_fleetc190widepd
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: false
+        decode:
+          num-worker: 1
+          gpus-per-worker: 16
+          tp: 16
+          ep: 16
+          dp-attn: true
+      - spec-decoding: draft_model
+        kv-offloading: dram
+        kv-offload-backend:
+          name: hicache
+        conc-list:
+        - 196
+        srt-recipe: disagg-variants.yaml:override_fleetc196pd
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: false
+        decode:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: false
