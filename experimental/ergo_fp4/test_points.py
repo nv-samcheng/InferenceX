@@ -242,6 +242,21 @@ class RecipeTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=change.__name__):
                 resolve(IX, "tp8c72ekcolo", bad, "0" * 40)
 
+    def test_fa4_context_point(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        expected = copy.deepcopy(points["tp8c76fbcolo"])
+        expected["env"]["SGLANG_OPT_ERGO_CTX_FA4"] = "8"
+        self.assertEqual(points["tp8c76fccolo"], expected)
+        a, b = [resolve(IX, k, points[k], "0" * 40) for k in ("tp8c76fbcolo", "tp8c76fccolo")]
+        self.assertEqual(a["example_argv"], b["example_argv"])
+        self.assertNotEqual(
+            a["client_env"]["RECIPE_FINGERPRINT"], b["client_env"]["RECIPE_FINGERPRINT"]
+        )
+        bad = copy.deepcopy(expected)
+        bad["env"]["SGLANG_OPT_ERGO_CTX_FA4"] = "16"
+        with self.assertRaises(ValueError):
+            resolve(IX, "tp8c76fccolo", bad, "0" * 40)
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
