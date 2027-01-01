@@ -328,6 +328,9 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
         row["kv-offloading"] = "none"
         row.pop("kv-offload-backend")
         cfg["benchmark"]["env"].pop("KV_OFFLOAD_DRAM_SIZE")
+    elif "hicache-size" in patch.get("args", {}):
+        check(row["kv-offloading"] == "dram", "template declares no KV offload")
+        cfg["benchmark"]["env"]["KV_OFFLOAD_DRAM_SIZE"] = f"{args['hicache-size'] * tp}GB"
     check(
         row["worker"]["ep"]
         == row["worker"]["tp"]

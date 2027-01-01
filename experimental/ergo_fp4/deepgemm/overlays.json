@@ -24,5 +24,16 @@
         "installed": "c4080d7444129a73eeac1107185ac2ec0bcd46d80a1a383c164cf48df3687a8d"
       }
     }
+  },
+  "grid-combine-local": {
+    "requires": {
+      "SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M": "19"
+    },
+    "files": {
+      "include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh": {
+        "original": "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e",
+        "installed": "841db1225ea792fa092103ecf19200d78f78887abc2bb1293414f76c5536af6f"
+      }
+    }
   }
 }
