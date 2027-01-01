@@ -109,6 +109,10 @@ If the manager sets the job name itself and rejects `--job-name` in the forwarde
 remove that option and give the manager the same name.
 Use the site's authorized submission mechanism. Do not submit both ways.
 Keep `exec` in `--wrap` so a batch-shell TERM reaches the process with the cleanup trap.
+The time limit is 2:15 for AgentX and 1:15 for native. Room W3600 attempts took 1:16 to 1:28,
+and native attempts took 0:24 to 0:40, including GPQA. The shorter limits let a low-priority account start
+through backfill. The batch script rejects any other limit, so submit with these values instead of
+changing a pending job with `scontrol`.
 Preserve `events.log`, `cleanup.log` and `exit` for every attempt. A forced interruption
 can leave scratch data behind. Check job-specific cleanup before reusing the hosts.
 
@@ -124,9 +128,10 @@ release="$R/scripts/$GEN/$POINT"
 N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"])' \
     "$release/reference/$POINT.json")
 [[ $N =~ ^[123]$ ]]
+LIMIT=$([[ $POINT == *final ]] && echo 02:15:00 || echo 01:15:00)
 sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos=normal \
     --job-name="$JOB_PREFIX-$POINT-$GEN" --nodes="$N" --segment="$N" \
-    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time=04:00:00 --no-requeue \
+    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time="$LIMIT" --no-requeue \
     --signal=B:TERM@120 --chdir="$R" --output="$R/logs/$POINT-$GEN-%j.log" \
     --wrap="exec bash $release/batch.sh $POINT $GEN $PIN"
 ```
@@ -253,7 +258,8 @@ require(cfg["key"]==os.environ["POINT"] and cfg["nodes"]==n and cfg["physical_gp
 j = kv((p/"scontrol.txt").read_text())
 for field, value in dict(JobId=os.environ["J"], JobName=os.environ["SLURM_JOB_NAME"], JobState="RUNNING",
                          Account=os.environ["EXPECTED_ACCOUNT"], Partition="batch", QOS="normal",
-                         NumNodes=str(n), TimeLimit="04:00:00").items():
+                         NumNodes=str(n),
+                         TimeLimit="02:15:00" if os.environ["POINT"].endswith("final") else "01:15:00").items():
     require(j.get(field)==value, (field,j.get(field),value))
 require(j["UserId"].split("(")[0]==os.environ["EXPECTED_USER"], "ownership")
 lease = os.environ["LEASE_PREFIX"]
