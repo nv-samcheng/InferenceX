@@ -25,11 +25,11 @@ HOSTS = ["nvl72a-T01", "nvl72a-T02", "nvl72a-T03"]
 ADDRESSES = {h: f"10.0.0.{i}" for i, h in enumerate(HOSTS + ["nvl72a-T04"], 1)}
 
 
-def render() -> dict:
+def render(point: str = POINT) -> dict:
     points = yaml.safe_load((RECIPE / "points.yaml").read_text())
     specs = yaml.safe_load((HERE / "points.yaml").read_text())
-    config = resolve_pd(IX, POINT, specs[POINT], points, "0" * 40)
-    config["key"] = POINT + "final"
+    config = resolve_pd(IX, point, specs[point], points, "0" * 40)
+    config["key"] = point + "final"
     return config
 
 
@@ -65,6 +65,19 @@ class PdTest(unittest.TestCase):
             ("true", "64", "4", "8"),
         )
         self.assertEqual(env["KV_OFFLOAD_DRAM_SIZE"], f"{prefill['args']['hicache-size'] * 4}GB")
+
+    def test_equal_tp_point(self) -> None:
+        cfg = render("p8x1d8x1c184")
+        prefill, decode = (cfg["official"]["roles"][r] for r in ("prefill", "decode"))
+        self.assertEqual((cfg["physical_gpus"], cfg["nodes"]), (16, 4))
+        self.assertNotIn("SGLANG_OPT_ERGO_PD_PACK", prefill["env"])
+        self.assertEqual(prefill["args"]["chunked-prefill-size"], 8192)
+        self.assertEqual(decode["args"]["max-running-requests"], 128)
+        self.assertEqual(decode["env"]["SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS"], str(128 * 8))
+        self.assertEqual(decode["env"]["SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS"], str(128 * 7))
+        layout = assign(cfg, [f"nvl72a-T0{i}" for i in range(1, 5)], lambda h: "10.0.0.1")
+        self.assertEqual([len(w["nodes"]) for w in layout["workers"]], [2, 2])
+        self.assertEqual(layout["client"], "nvl72a-T04")
 
     def test_role_references_serve_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
