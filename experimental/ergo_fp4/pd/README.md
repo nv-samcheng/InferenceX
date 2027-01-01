@@ -28,7 +28,8 @@ worker keeps its own build receipts, launch attestation, `server-mode.json` and 
 ## Prepare and seal the release
 
 Prepare the build inputs and image as in [../README.md](../README.md). Use the same variables.
-The release holds one timed AgentX key, `${POINT_BASE}final`.
+The block seals two releases of the point: the timed AgentX key `${POINT_BASE}final` and its
+native quality key `${POINT_BASE}quality`. It needs Python 3.11 or later as `python3`, with PyYAML.
 
 ```bash
 set -eo pipefail
@@ -37,18 +38,22 @@ source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars IX RECIPE IX_SHA R POINT_BASE GEN BUNDLE
 test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
 export PYTHONPATH="$IX/inferencex-e2e"
-python3.11 -B "$RECIPE/pd/pd_release.py" "$POINT_BASE" agentx "$BUNDLE" \
-    "$R/integration/$IX_SHA/client/runtime.sha256" "$R/integration/$IX_SHA/inputs/weka.sha256" \
-    "$R/scripts/$GEN"
+python3 -c 'import yaml'
 site_vars=(R MAIN DRAFT JOB_PREFIX EXPECTED_ACCOUNT EXPECTED_CLUSTER EXPECTED_USER
            EXPECTED_SQSH_SHA MAIN_RECEIPT_SHA DRAFT_RECEIPT_SHA LEASE_PREFIX)
 check_env_vars "${site_vars[@]}"
-key="${POINT_BASE}final"
+for mode in agentx native; do
+    python3 -B "$RECIPE/pd/pd_release.py" "$POINT_BASE" "$mode" "$BUNDLE" \
+        "$R/integration/$IX_SHA/client/runtime.sha256" "$R/integration/$IX_SHA/inputs/weka.sha256" \
+        "$R/scripts/$GEN"
+done
 mkdir -p "$R/logs" "$R/runs"
-cd "$R/scripts/$GEN/$key"
-sha256sum --quiet -c SHA256SUMS
-test -z "$(find . -type l -print -quit)"
-python3 -I -B - "$RECIPE/RUN_ON_SLURM.md" "$key" "$IX_SHA" <<'PY'
+for key in "${POINT_BASE}final" "${POINT_BASE}quality"; do
+    (
+        cd "$R/scripts/$GEN/$key"
+        sha256sum --quiet -c SHA256SUMS
+        test -z "$(find . -type l -print -quit)"
+        python3 -I -B - "$RECIPE/RUN_ON_SLURM.md" "$key" "$IX_SHA" <<'PY'
 import json, sys
 from pathlib import Path
 doc = Path(sys.argv[1]).read_text()
@@ -63,23 +68,27 @@ if doc.count(start) != 1 or doc.count(end) != 1:
 with open("stage.sh", "x") as f:
     f.write(doc.split(start)[1].split(end)[0])
 PY
-set -C
-for name in "${site_vars[@]}"; do
-    printf 'export %s=%q\n' "$name" "${!name}"
-done > site.sh
-for f in pd_batch.sh pd_client.sh pd_server.sh stage.sh site.sh; do bash -n "$f"; done
-sha256sum stage.sh site.sh >> SHA256SUMS
-sha256sum --quiet -c SHA256SUMS
-printf '%s ' "$key"
-sha256sum SHA256SUMS
+        set -C
+        for name in "${site_vars[@]}"; do
+            printf 'export %s=%q\n' "$name" "${!name}"
+        done > site.sh
+        for f in pd_*.sh stage.sh site.sh; do bash -n "$f"; done
+        sha256sum stage.sh site.sh >> SHA256SUMS
+        sha256sum --quiet -c SHA256SUMS
+        printf '%s ' "$key"
+        sha256sum SHA256SUMS
+    )
+done
 ```
 
-Keep the printed manifest digest as `PIN`.
+Keep each printed manifest digest as the `PIN` of its key.
 
 ## Submit
 
 The allocation has `nodes` hosts from the reference in one NVL72 segment. Use the site's lease
-manager with the same arguments where one is required.
+manager with the same arguments where one is required. Keep `--time=04:00:00`:
+[pd_layout.py](pd_layout.py) checks the job's time limit and stops the batch at placement
+otherwise.
 
 ```bash
 set -eo pipefail
@@ -136,9 +145,9 @@ PY
 
 ## Native quality gates
 
-A timed point is valid only with a native release of the same point, `${POINT_BASE}quality`. Seal
-it as above with `native` instead of `agentx`, add `pd_quality.sh` to the `bash -n` list, and
-submit it the same way with `POINT` ending in `quality`. The servers run without simulated
+A timed point is valid only with a native release of the same point, `${POINT_BASE}quality`,
+which the seal block above prepares next to the timed key. Submit it with the block above,
+`POINT=${POINT_BASE}quality` and its own `PIN`. The servers run without simulated
 acceptance and each worker's `server-mode.json` attests it. After the functional check,
 [pd_quality.sh](pd_quality.sh) runs [pd_quality.py](pd_quality.py) on the client host with no
 visible GPUs:
