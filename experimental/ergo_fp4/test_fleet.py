@@ -173,21 +173,11 @@ class RenderTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "DECODE_HOSTS"):
                 resolve(patch)
 
-    def test_custom_router(self):
-        patch = copy.deepcopy(PD)
-        patch["router"] = {
-            "kind": "custom",
-            "module": "pd_admission",
-            "params": {"bind": "mixed"},
-        }
-        with self.assertRaisesRegex(ValueError, "optimistic"):
-            resolve(patch)
-        patch["roles"]["prefill"]["args"]["optimistic-prefill-attempts"] = 1
-        argv = fleet_server.router_argv(resolve(patch), {})
-        self.assertEqual(argv[3:], ["fleet/routers/pd_admission.py", '{"bind": "mixed"}'])
-        patch["router"]["params"]["workers"] = 1
-        with self.assertRaisesRegex(ValueError, "unknown params"):
-            resolve(patch)
+    def test_unsupported_routing(self):
+        with self.assertRaisesRegex(ValueError, "unknown router"):
+            resolve(dict(PD, router={"kind": "custom"}))
+        with self.assertRaisesRegex(ValueError, "unknown policy"):
+            resolve(dict(POOL, router={"kind": "pool", "policy": "unreviewed"}))
 
     def test_refused(self):
         def change(path, value):

@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 from compare import LEVELS, TARGETS, compare
+from compare_tco import compare as compare_tco
 from pack_server import load_pins
 
 from infx.results.agentic import build_result, spec_decode
@@ -415,7 +416,17 @@ def reproduced(first: Json, again: Json, targets: list[int], baselines: list[Pat
         c: sorted(set(a["targets"][c]["matched_levels"]) & set(b["targets"][c]["matched_levels"]))
         for c in targets
     }
-    return dict(first=first, reproduction=again, levels=levels, comparison=report["gb300"])
+    matched = compare_tco([Path(first["score"]), Path(again["score"])])
+    wins = {}
+    for rule in ("chart_win", "raw_win"):
+        wins[rule] = sorted(set(targets).intersection(*(
+            {c["mi_reference_conc"] for c in run["comparisons"] if c[rule]}
+            for run in matched["runs"]
+        )))
+    return dict(
+        first=first, reproduction=again, levels=levels, comparison=report["gb300"],
+        reproduced_wins=wins, chart_comparison=matched["runs"],
+    )
 
 
 def main() -> None:
@@ -455,6 +466,10 @@ def main() -> None:
                 rows.append(row)
             out = dict(
                 commits=pins,
+                reproduced_wins={
+                    rule: sorted({c for row in rows for c in row["reproduced_wins"][rule]})
+                    for rule in ("chart_win", "raw_win")
+                },
                 coverage={level: f"{len(hits)}/{len(TARGETS)}" for level, hits in covered.items()},
                 covered={level: sorted(hits) for level, hits in covered.items()},
                 selections=rows,

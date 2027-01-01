@@ -140,7 +140,9 @@ def launch(cfg: Json, sha: str, layout: Json, rank: int, model: str, draft: str,
 
 def router_argv(cfg: Json, layout: Json) -> list[str]:
     router = cfg["official"]["ergo_fleet"]["router"]
+    common.require(router["kind"] in {"pool", "sgl-router"}, "unsupported router")
     if router["kind"] == "pool":
+        common.require(router["policy"] == "default", "unsupported policy")
         # Relative paths keep the record independent of the release directory.
         return [
             "python3",
@@ -150,14 +152,6 @@ def router_argv(cfg: Json, layout: Json) -> list[str]:
             router["policy"],
             json.dumps(router["params"], sort_keys=True),
             str(router.get("tokens_per_byte", 0.25)),
-        ]
-    if router["kind"] == "custom":
-        return [
-            "python3",
-            "-B",
-            "-u",
-            f"fleet/routers/{router['module']}.py",
-            json.dumps(router["params"], sort_keys=True),
         ]
     argv = [
         SGL_ROUTER,

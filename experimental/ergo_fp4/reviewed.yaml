@@ -37,15 +37,6 @@ env:
   SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS: ['32', '16']
   SGLANG_OPT_ERGO_CTX_FA4: ['8']
   SGLANG_OPT_ERGO_CTX_FA4_WIDE: ['1']
-  SGLANG_OPT_ERGO_DECODE_PAUSE: ['newestfirst,period=8,maxpause=45,hard_pause=60,step_ms=1:4.61/2:6.18/3:7.63/4:8.52/5:9.25/6:10.07/7:10.76/8:11.36,prefill_us=14,tps=4.07',
-    'slackpair,period=8,sync_every=16,gate=1.69,maxpause=45,hard_pause=60,step_ms=1:4.63/2:6.22/3:7.69/4:8.60/5:9.35/6:10.18/7:10.90/8:11.51,prefill_ms=20,prefill_us=12,attn_ns=0.03,tps=4.07',
-    'lowc,period=8,own_interval=1,tps=4.07,prefill_ms=25,prefill_us=16,attn_ns=0.03,step_ms=1:4.63/2:6.21/3:7.67/4:8.57/6:10.14/8:11.46/12:14.04/16:15.89,sync_every=8,cap=2,itl=1.72,ttft=0.345,margin=0.04,hard_pause=90,hard_wait=90,spg=1,peer=1',
-    'lowc,period=8,own_interval=1,tps=4.07,prefill_ms=25,prefill_us=16,attn_ns=0.03,step_ms=1:4.63/2:6.21/3:7.67/4:8.57/6:10.14/8:11.46/12:14.04/16:15.89,sync_every=8,cap=3,itl=2.2,ttft=0.499,credit=200,vbatch=3,qbatch=3,margin=0.04,prefer=p,vrel=1,hard_pause=90,hard_wait=90,spg=1,peer=1',
-    'dual,cap=5,ib=0.06,fill=3,maxpause=100,step_scale=0.8', 'dual,cap=5,ib=0.07,fill=3,maxpause=100,step_scale=0.8',
-    'dual,cap=6,ib=0.07,maxpause=120,fill=5,step_ms=1:5.30/2:7.04/3:7.98/4:8.87/5:9.66/6:10.37/7:11.01/8:11.78/10:13.86/12:14.86/16:16.58,tps=4.07,log_every=3000',
-    'dual,cap=6,ib=0.07,maxpause=120,fill=4,step_ms=1:4.94/2:6.04/3:6.35/4:6.79/5:7.27/6:7.74/7:8.23/8:8.79/10:9.88/12:10.43/16:11.01/20:12.2/24:13.2/32:15.0,tps=4.07,log_every=3000',
-    'dual,cap=10,ib=0.035,maxpause=120,step_scale=0.78', 'dual,cap=10,ib=0.03,maxpause=120,step_scale=0.78']
-  SGLANG_OPT_ERGO_DECODE_PAUSE_DP: ['1']
   SGLANG_OPT_ERGO_DP_ANY_BUCKET: ['1']
   SGLANG_OPT_ERGO_DP_FAST_PATHS: ['1']
   SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: ['1048576']
@@ -88,22 +79,29 @@ env:
   SGLANG_OPT_SCHEDULER_SHM_SYNC: ['1']
   SGLANG_OPT_SCHEDULER_SHM_SYNC_LEADER_TCP: ['1']
   SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST: ['1']
-  SGLANG_OPT_TAIL_BUDGET_GATE: ['k=6,k_low=5,low_frac=0.9,margin=0.2,budget=0.085,graph_max=6144,e_fix=34,e_floor=64,scale=0.85',
-    'k=6,k_low=5,low_frac=0.9,margin=0.2,budget=0.09,graph_max=6144,e_fix=34,e_floor=64,scale=0.85']
   SGLANG_OPT_TRIM_FINISHED_PREFILL_SWA: ['1']
   SGLANG_OPT_TRTLLM_MHA_CTX_HOST_OFFSETS: ['1']
   SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT: ['0']
-expect: {SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND: PD prefill fenced last send on, SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS: PD
-    prefill late intake on, SGLANG_OPT_ERGO_ATTN_CHAIN: Ergo attention chain on, SGLANG_OPT_ERGO_CTX_FA4: SM103
-    BF16 causal context using FA4, SGLANG_OPT_ERGO_DECODE_PAUSE: Ergo decode pause enabled, SGLANG_OPT_ERGO_DECODE_PAUSE_DP: Ergo
-    decode pause runs per attention-DP group, SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: Ergo expert balance on, SGLANG_OPT_ERGO_FUSED_VERIFY: Fused
-    prefill + verify on, SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK: Ergo LM head on warp split-K, SGLANG_OPT_ERGO_MEGA_MOE_DP: 'Ergo
-    SP verify under attention DP: capturing', SGLANG_OPT_ERGO_OWNER_TAIL: Ergo owner tail bound, SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS: Ergo
-    prefill savings, SGLANG_OPT_ERGO_SPARSE_W2: Ergo sparse W2 enabled, SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS: Ergo
-    SP verify on, SGLANG_OPT_ERGO_TP_EXPERTS: Ergo TP experts enabled, SGLANG_OPT_ERGO_TP_EXPERTS_SCHED: Ergo TP
-    experts schedule enabled, SGLANG_OPT_ERGO_WIDE_TP_EXPERTS: Ergo wide TP experts enabled, SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO: kv_retention
-    enabled, SGLANG_OPT_HICACHE_FABRIC_LENDERS: HiCache fabric mapping, SGLANG_OPT_HICACHE_FABRIC_LEND_GB: lending
-    up to, SGLANG_OPT_KV_RETAIN_KEEP_BACK: kv_retention enabled, SGLANG_OPT_PREFILL_TIME_BUDGET: Prefill time budget
-    enabled, SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST: Hierarchical shared-memory exchange, SGLANG_OPT_TAIL_BUDGET_GATE: Tail-budget
-    gate enabled}
+expect:
+  SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND: PD prefill fenced last send on
+  SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS: PD prefill late intake on
+  SGLANG_OPT_ERGO_ATTN_CHAIN: Ergo attention chain on
+  SGLANG_OPT_ERGO_CTX_FA4: SM103 BF16 causal context using FA4
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: Ergo expert balance on
+  SGLANG_OPT_ERGO_FUSED_VERIFY: Fused prefill + verify on
+  SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK: Ergo LM head on warp split-K
+  SGLANG_OPT_ERGO_MEGA_MOE_DP: 'Ergo SP verify under attention DP: capturing'
+  SGLANG_OPT_ERGO_OWNER_TAIL: Ergo owner tail bound
+  SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS: Ergo prefill savings
+  SGLANG_OPT_ERGO_SPARSE_W2: Ergo sparse W2 enabled
+  SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS: Ergo SP verify on
+  SGLANG_OPT_ERGO_TP_EXPERTS: Ergo TP experts enabled
+  SGLANG_OPT_ERGO_TP_EXPERTS_SCHED: Ergo TP experts schedule enabled
+  SGLANG_OPT_ERGO_WIDE_TP_EXPERTS: Ergo wide TP experts enabled
+  SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO: kv_retention enabled
+  SGLANG_OPT_HICACHE_FABRIC_LENDERS: HiCache fabric mapping
+  SGLANG_OPT_HICACHE_FABRIC_LEND_GB: lending up to
+  SGLANG_OPT_KV_RETAIN_KEEP_BACK: kv_retention enabled
+  SGLANG_OPT_PREFILL_TIME_BUDGET: Prefill time budget enabled
+  SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST: Hierarchical shared-memory exchange
 superseded: {}

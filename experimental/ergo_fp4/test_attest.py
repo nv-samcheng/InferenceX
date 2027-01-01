@@ -4,10 +4,17 @@ import subprocess
 import sys
 import unittest
 
-from server import attest, launch_env
+from server import EXCLUDED_POLICIES, attest, launch_env
 
 
 class AttestTest(unittest.TestCase):
+    def test_excluded_policies(self):
+        for key in EXCLUDED_POLICIES:
+            with self.subTest(key=key):
+                self.assertEqual(launch_env({"env": {}}, {key: "1"}), {})
+                with self.assertRaisesRegex(ValueError, "unsupported scheduling"):
+                    launch_env({"env": {key: "1"}}, {})
+
     def observe(self, mode, count, expected, override):
         argv = [sys.executable, "-IBc", "import sys; sys.stdin.buffer.read(1)"]
         parent = {

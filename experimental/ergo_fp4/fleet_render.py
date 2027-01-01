@@ -69,7 +69,6 @@ TRANSPORT = {
 ROUTER_KEYS = {
     "sgl-router": {"kind", "args", "buckets"},
     "pool": {"kind", "policy", "params", "tokens_per_byte"},
-    "custom": {"kind", "module", "params"},
 }
 STORE_KEYS = {
     "gib_per_rank",
@@ -218,21 +217,11 @@ def router_spec(spec: Json, roles: dict[str, Json], counts: dict[str, int]) -> J
         out.setdefault("params", {})
         files = [HERE / "fleet/pool_router.py", HERE / f"fleet/policies/{policy}.py"]
         check(
-            re.fullmatch(r"[a-z0-9_]+", policy) is not None and files[1].is_file(),
+            policy == "default" and files[1].is_file(),
             "unknown policy",
         )
         module(files[1]).make_policy(copy.deepcopy(out["params"]))
         out["sha256"] = {f.name: digest(f) for f in files}
-    elif kind == "custom":
-        name = out.get("module", "")
-        out.setdefault("params", {})
-        file = HERE / f"fleet/routers/{name}.py"
-        check(
-            re.fullmatch(r"[a-z0-9_]+", name) is not None and file.is_file(),
-            "unknown router module",
-        )
-        module(file).check(copy.deepcopy(out["params"]), copy.deepcopy(roles), dict(counts))
-        out["sha256"] = {file.name: digest(file)}
     else:
         out["args"] = [str(x) for x in out.get("args", [])]
         check(

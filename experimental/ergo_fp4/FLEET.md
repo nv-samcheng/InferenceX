@@ -4,26 +4,12 @@
 
 | Point | Clients | Layout | Serving GPUs | Allocated GPUs | Golden AL |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `fleetc14pausepool` | 14 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc15pausepool` | 15 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc16slackpool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc17slackpool` | 17 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc42midtail` | 42 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
-| `fleetc44midtail` | 44 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
-| `fleetc76widepd` | 76 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc68widepd` | 68 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc47midtail` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc102pdpause` | 102 | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc170widepdpause` | 170 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc160widepd` | 160 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc190widepd` | 190 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
-| `fleetc182widepd` | 182 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
-| `fleetc196pd` | 196 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc190pd` | 190 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc208pdwindow` | 208 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc16poolctl` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc42poolctl` | 42 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
-| `fleetc47poolctl` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc16load` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc32load` | 32 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc128pd` | 128 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc128widepd` | 128 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
+| `fleetc192pd` | 192 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc192widepd` | 192 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
 <!-- points -->
 
 ## Recipe format
@@ -39,7 +25,7 @@ fleetc40example:
       base: tp8c8pepre
       workers: 3
       args: {speculative-dspark-block-size: 6, disable-prefill-cuda-graph: true}
-  router: {kind: custom, module: pd_admission, params: {cap: 4}}
+  router: {kind: sgl-router}
   client: dedicated
 ```
 
@@ -53,9 +39,8 @@ A point has one fixed router configuration. The timed and native deployments run
 
 - `sgl-router` runs the router in the container image with extra `args` and optional `buckets`.
 - `pool` runs [fleet/pool_router.py](fleet/pool_router.py) for aggregated workers. Requests wait in one queue until the named `policy` from [fleet/policies](fleet/policies) assigns a worker. A policy error stops the deployment.
-- `custom` runs `fleet/routers/<module>.py` with `params`. The module provides `check(params, roles, workers)` for rendering. [pd_admission.py](fleet/routers/pd_admission.py) sends each request to the least-loaded decode worker and can hold requests in a global queue.
 
-The digests of Python router code are part of the recipe fingerprint. Routers relay responses unchanged. GSM8K and GPQA send non-streaming requests, so a policy that counts late first tokens must estimate that time from admission or prefill completion for those requests.
+The digest of the default pool policy is part of the recipe fingerprint. The stock router binary is identified by its SHA-256 in the deployment record.
 
 ## Shared KV store
 

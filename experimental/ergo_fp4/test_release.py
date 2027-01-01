@@ -292,7 +292,10 @@ class QualifyTest(Scratch):
     def test_reproduction(self) -> None:
         def trial(job: str, output: int) -> dict:
             path = self.dir / f"{job}.json"
-            path.write_text(json.dumps(fixture(conc=20, output=output)))
+            score = fixture(conc=20, output=output)
+            score["request_metrics"]["throughput"]["duration_seconds"] = 3599
+            score["request_metrics"]["latency"]["e2el"] = {"p90": 2.25}
+            path.write_text(json.dumps(score))
             return dict(
                 job=job,
                 point="tp8c20x",
@@ -305,6 +308,9 @@ class QualifyTest(Scratch):
         # MI16 output is 90.06: 140 clears level 3 and 120 clears level 2.
         result = qualify.reproduced(trial("1", 140), trial("2", 120), [16], [])
         self.assertEqual(result["levels"], {16: [1, 2]})
+        self.assertEqual(result["reproduced_wins"], {"chart_win": [16], "raw_win": [16]})
+        result = qualify.reproduced(trial("1", 140), trial("2", 80), [16], [])
+        self.assertEqual(result["reproduced_wins"], {"chart_win": [16], "raw_win": []})
         with self.assertRaises(ValueError):
             qualify.reproduced(trial("1", 140), trial("1", 140), [16], [])
         with self.assertRaises(ValueError):

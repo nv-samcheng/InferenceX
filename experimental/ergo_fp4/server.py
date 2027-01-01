@@ -27,6 +27,15 @@ BONUS = "SGLANG_OPT_DSPARK_SIM_BONUS_FROM_ACCEPT_PROBS"
 NATIVE_LIMIT_KEYS = ("SGLANG_LOG_ERGO_NATIVE_LIMITS", "SGLANG_MAX_NEW_TOKENS_LIMIT")
 
 
+EXCLUDED_POLICIES = frozenset({
+    "SGLANG_OPT_ERGO_DECODE_PAUSE",
+    "SGLANG_OPT_ERGO_DECODE_PAUSE_DP",
+    "SGLANG_OPT_TAIL_BUDGET_GATE",
+    "SGLANG_ERGO_FUSED_VERIFY_RID_MODE",
+    "SGLANG_OPT_ERGO_EXPERT_BALANCE_DIAG",
+})
+
+
 def simulation(env: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in env.items() if k.startswith("SGLANG_SIMULATE_") or k == BONUS}
 
@@ -39,6 +48,10 @@ def launch_env(spec: Json, parent: Mapping[str, str]) -> dict[str, str]:
     # Pin both launch controls to the recipe, including absent settings.
     for key in NATIVE_LIMIT_KEYS:
         result.pop(key, None)
+    for key in EXCLUDED_POLICIES:
+        result.pop(key, None)
+    if EXCLUDED_POLICIES.intersection(spec["env"]):
+        raise ValueError("unsupported scheduling policy")
     result.update(spec["env"])
     return result
 

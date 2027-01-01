@@ -1,6 +1,18 @@
 # Compare Ergo FP4 AgentX scores with MI355X
 
-Run from the InferenceX checkout using Python 3.11. Set `SCORES` to a directory of official InferenceX `*_concN.json` aggregates and `BASE` to one unmodified SGLang aggregate per MI355X concurrency. Keep pilot scores in a separate directory.
+Use official InferenceX score aggregates. Keep pilots, initial measurements and independent reproductions in separate directories. The offline chart calculation and raw comparison use the same individual run for all metrics. Each score is compared with all six MI355X references.
+
+```bash
+python3.11 -B experimental/ergo_fp4/compare_tco.py --csv "$SCORES/pairs.csv" \
+    --require-all chart_win "${SCORES:?}"/*_conc*.json > "$SCORES/comparison.json"
+```
+
+- A chart win requires strictly higher P90 interactivity, strictly more total tokens per dollar and strictly lower P90 TTFT. The hours cost $1.50 per MI355X and $2.31 per GB300. Total tokens per dollar equal total tokens/s/GPU times 3,600 divided by the hourly rate. The test uses cross multiplication of decimal values. GB300 must exceed 1.54 times the MI355X total rate.
+- A raw win requires at least the MI355X interactivity, strictly higher total and output tokens/s/GPU and strictly lower P90 TTFT. Use `--require-all raw_win` to check coverage by that rule.
+- `upper_right` checks only the two chart axes. `ttft_lt_1s` indicates the additional preference. Neither field replaces the full chart test.
+- The client concurrency and number of GPUs may differ from the reference. Count all target, draft, prefill and decode GPUs, counting each GPU once. Check deployment evidence separately. Every rate in this comparison uses the total inference GPU count. A dedicated CPU load generator occupies an additional four-GPU host and contributes no inference GPUs.
+
+To report changes from stock, provide one unmodified SGLang control at each reference concurrency. The older `compare.py` reports the raw rule and legacy uplift levels. Its levels are secondary diagnostics.
 
 ```bash
 controls=()
@@ -8,74 +20,8 @@ for file in "${BASE:?}"/*_conc*.json
 do
     controls+=(--baseline "$file")
 done
-python3.11 -B experimental/ergo_fp4/compare.py "${controls[@]}" --require-all --uplift-percent 50 "${SCORES:?}"/*_conc*.json > "$SCORES/comparison.json"
+python3.11 -B experimental/ergo_fp4/compare.py "${controls[@]}" "${SCORES:?}"/*_conc*.json > "$SCORES/raw.json"
 ```
-
-Omit the baseline arguments for a numerical comparison against MI355X alone. Every run is compared with all six MI355X targets. Repeat `--target N` to restrict the comparison. If baselines are supplied, each must be an unmodified run at one MI355X concurrency, unique at that concurrency, and together they must cover every compared target. Each run includes its score SHA-256, client concurrency, GPU count and parallelism. Under `targets`, each MI355X row has four checks per level and improvements against that row and its stock control. Positive improvement means higher rates or lower TTFT. Exact decimals are JSON strings.
-
-The `levels` table reports **independent coverage out of six**. Multiple successes for one target count once per level, and one run may cover several targets. `best_per_target` names the run with the highest level and then the largest minimum proportional headroom over that level's four gates. It is a reporting aid. `--uplift-percent` selects 0 (default), 30 or 50 for the top-level `uncovered` field and `--require-all` exit status. Incomplete coverage with that flag exits 1 after writing the report.
-
-## What counts as a numerical match
-
-One GB300 run must meet all four conditions of an MI355X row. The run may use a different client concurrency and a different parallelism configuration. No metric is transferred between runs. The per-GPU denominator must include all GPUs serving the run, including any dedicated draft, prefill or decode GPUs. The script checks reported role counts and the independently rounded total and per-GPU fields. The AgentX scorer in this checkout divides both rates by the sum of prefill and decode GPUs. The public dashboard divides the output rate of disaggregated rows by decode GPUs only, so a score carrying that convention is rejected. Confirm the reported counts against the deployment separately.
-
-## Selected deployments
-
-These experiments were catalogued before the first deployment of this revision. A target may list several candidates, and only some of them need to be deployed. Points whose names end in `ctl` turn off a tail-budget scheduling policy for a controlled comparison. An entry in this table makes no performance claim.
-
-| MI355X target | Clients | Point | Layout | Serving GPUs | Reserved GPUs | DSpark block | Golden AL |
-| ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | 14 | `fleetc14pausepool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 1 | 15 | `fleetc15pausepool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 4 | 7 | `tp8c7lowc` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 4 | 8 | `tp8c8lowc` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 4 | 8 | `tp8c8lowcctl` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 4 | 16 | `fleetc16poolctl` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 4 | 16 | `fleetc16slackpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 4 | 17 | `fleetc17slackpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 8 | 15 | `tp8c15lowc` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 8 | 15 | `tp8c15lowcctl` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 8 | 42 | `fleetc42midtail` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
-| 8 | 42 | `fleetc42poolctl` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
-| 8 | 44 | `fleetc44midtail` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
-| 8 | 68 | `fleetc68widepd` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 8 | 76 | `fleetc76widepd` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 16 | 24 | `tp8c24sparse` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 24 | `tp8c24sparseoff` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 25 | `tp8c25ctl` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 25 | `tp8c25gatepause` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 26 | `tp8c26gatepause` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 26 | `tp8c26gatepausex` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 27 | `tp8c27sparse` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 47 | `fleetc47midtail` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 16 | 47 | `fleetc47poolctl` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 16 | 102 | `fleetc102pdpause` | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 16 | 160 | `fleetc160widepd` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 16 | 170 | `fleetc170widepdpause` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 32 | 49 | `tp8c49hybrid` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
-| 32 | 51 | `tp8c51hybrid` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
-| 32 | 51 | `tp8c51hybridctl` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
-| 32 | 182 | `fleetc182widepd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 8 | 4.28 |
-| 32 | 190 | `fleetc190widepd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 8 | 4.28 |
-| 64 | 94 | `tp8c94stackbpf` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
-| 64 | 94 | `tp8c94stackd` | TP8 EP8 | 8 | 12 | 8 | 4.28 |
-| 64 | 94 | `tp8c94stackdten` | TP8 EP8 | 8 | 12 | 8 | 4.28 |
-| 64 | 94 | `tp8c94stackdthirteen` | TP8 EP8 | 8 | 12 | 8 | 4.28 |
-| 64 | 190 | `fleetc190pd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 64 | 196 | `fleetc196pd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 64 | 208 | `fleetc208pdwindow` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
-
-Preserve all trials, including failed ones. Identify any alternate selected after observing results. Lock one full recipe fingerprint and the three source revisions for each selected point, then repeat the [clean build](SOURCE_BUILD.md), timed deployment and native validation from a new directory. Retain both trial records and count only levels reached on both runs for the same MI355X target.
-
-Each serving host runs four model ranks. When the load generator runs on the CPU of an additional host, that host reserves four GPUs. Check placement, server logs and device use to establish that these four GPUs perform no inference before excluding them from the denominator. Report the full allocation alongside the serving count, and report request counts and drain cancellations for every run.
-
-## Numerical thresholds
-
-| Level | P90 interactivity | Total and output throughput per GPU | P90 TTFT |
-| --- | --- | --- | --- |
-| 1 | ≥ MI355X | Both > MI355X | < MI355X |
-| 2 | ≥ 1.3 × MI355X | Both ≥ 1.3 × MI355X | < MI355X and < 1 s |
-| 3 | ≥ 1.5 × MI355X | Both ≥ 1.5 × MI355X | < MI355X and < 1 s |
 
 ## Published reference
 
@@ -113,4 +59,4 @@ python3.11 -B experimental/ergo_fp4/qualify.py pair "$TIMED_RUN" "$NATIVE_RUN"
 python3.11 -B experimental/ergo_fp4/qualify.py report "$SELECTION" --revision "$IX_SHA" "${controls[@]}"
 ```
 
-`SELECTION` is a JSON list with one entry per locked point, such as `[{"targets": [16], "first": ["a/timed", "a/native"], "reproduction": ["b/timed", "b/native"]}]`. Paths are relative to that file. A level counts only when both independent deployments of the same commits and recipe reach it against the same target. Inspect any entries under `review` before reporting.
+`SELECTION` is a JSON list with one entry per locked point, such as `[{"targets": [16], "first": ["a/timed", "a/native"], "reproduction": ["b/timed", "b/native"]}]`. Paths are relative to that file. The report includes `reproduced_wins` for the chart and raw rules. Both independent deployments must pass a rule against the same target with identical source pins and recipe. The older level fields remain available as diagnostics. Inspect any entries under `review` before reporting.

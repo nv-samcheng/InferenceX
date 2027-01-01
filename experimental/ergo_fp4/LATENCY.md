@@ -1,0 +1,31 @@
+# First-token latency and cost comparison
+
+## Source lineage and scope
+
+This experiment extends the recipes at InferenceX `3e0bb3010c9fa8a30b3a9288b267d8b041ed5a52`, SGLang `a2b344e36a7bc40e4a1be521830a066c04815c28` and sgl-nvidia-mega `a501ae287582ff216aa3345ca46e1bd1072c7b76`.
+The later public fleet implementation at InferenceX `dae9369dbbbd66b9fdfbfaa8399dac657091cfab`, SGLang `fb14c97e5b6b9051f888156107b0b66e1244bcbe` and sgl-nvidia-mega `a60d4a83cc5a2b1b1ccb3545b96d836c666e606c` provides the starting implementations for the worker pools and disaggregated servers. The upstream benchmark and scorer are unchanged. The recipes and runtime have prior AgentX exposure. This experiment is not blind.
+
+The stock deployment uses [baseline_pins.json](baseline_pins.json). Optimized runs use [server_pins.json](server_pins.json). Record the full InferenceX revision together with these two IDs. Follow [the build instructions](SOURCE_BUILD.md) and [the run instructions](README.md#prepare-the-build-inputs) for each point, including the native deployment. Use a separate clean build and four distinct jobs for the first timed/native pair and the independent reproduction.
+
+## Fixed comparisons
+
+Only the points below are selected in this plan. Single workers use TP8 EP8, with the exception of the TP4 EP4 stock control. All deployments use PP1. DP is one except where indicated. The same workers run target and draft. The standalone diagnostic is outside all score comparisons.
+
+| Point keys | Client load | Serving GPUs | Reason for selection |
+| --- | --- | --- | --- |
+| `tp8c1baseline`, `tp8c4baseline`, `tp8c8baseline`, `tp8c16baseline`, `tp8c32baseline`, `tp4c64baseline` | 1, 4, 8, 16, 32, 64 | 8 or 4 | Upstream SGLang controls at the reference client counts |
+| `tp8c8free`, `tp8c8early`, `tp8c6early` | 8 or 6 | 8 | Eight concurrent requests fit the 64-row TP expert path with a seven-token draft and one bonus position. Six clients provide an underload check. |
+| `fleetc16load`, `fleetc32load` | 16 or 32 | 16 | Two identical workers with eight slots each, one or two clients per slot and shared Mooncake storage |
+| `fleetc128pd`, `fleetc192pd` | 128 or 192 | 16 | One TP8 prefill worker with 64 slots and one TP8 decode worker with 128 slots |
+| `fleetc128widepd`, `fleetc192widepd` | 128 or 192 | 24 | Same slot counts with TP16 EP16 and two attention DP groups for decode |
+| `tp8c8diag` | synthetic only | 8 | Unscored diagnostic for prefill work |
+
+At low load, use FCFS, eight running slots, no extra router cap and zero forced decode intervals after extend chunks. The single-worker control uses the previous graph boundaries. Its treatment moves sequence-parallel and peer attention eligibility to 385 and 1,025 tokens with graph boundaries immediately below each threshold. The pooled comparison uses stock load-based routing. The shared cache and its capacity also change relative to the single worker, so that comparison cannot isolate the router.
+
+For disaggregation, use stock routing and compare one client per decode slot with one per combined prefill and decode slot. Use the same token-cost estimator with a nominal 160 ms prefill quantum on both layouts. It limits requested chunk work and does not guarantee a wall-clock bound. The wider deployment also changes the speculative block and golden curve. Check the rendered role, transport, cache and precision settings at launch. Report total serving GPU counts and the four additional reserved GPUs on each dedicated client host.
+
+## Evidence and decision rule
+
+Freeze each point before running it. Do not derive scheduling parameters from evaluation targets or replay events. Report every completed run and explain any exclusion or retry. The [offline comparator](COMPARE.md) tests each full score independently against all six reference rows. Follow up numerical winners with matched native quality and fresh-clone reproduction. Count a reproduced win only if both deployments pass the same rule against the same row and satisfy the evidence checks. Record TTFT, interactivity, both throughput rates, errors, grace cancellations, E2E and latency tails, plus stock comparisons. Inspect per-session waiting times for starvation.
+
+Keep checkpoint, activation, cache, compute and accumulation precision unchanged. Use reversible layouts for model and cache data. Some optional kernels change the order of FP32 sums. Verify active arithmetic and transport for each feature separately. Passing task-level accuracy checks alone cannot establish bitwise equality.

@@ -6,6 +6,10 @@ The renderer merges the template and overrides using InferenceX's SRT merge rule
 
 The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution/identities.yaml#L40-L51) matches model prefix `ergo` and method `dspark` to `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block`. The MXFP8 label describes the upstream reference collection. The [GB300 serving recipe](../../inferencex-e2e/configs/nvidia-master.yaml#L9770-L9779) retains the original FP4 target and BF16 draft weights.
 
+## First-token latency experiments
+
+Use the [fixed experiment plan](LATENCY.md) and [cost comparison](COMPARE.md) for this branch. The catalog below also contains historical controls and templates. An entry does not establish performance or qualification.
+
 ## Point selection
 
 The number of simultaneous **AgentX clients** is the integer after `c` in the point key and may differ from the concurrency of the MI355X row it is compared with. The server can admit a different number of requests. When moving a recipe to another client count, resize `max-running-requests`, `cuda-graph-max-bs-decode` and the NVLink gather buffers together. The optional key `client: dedicated` or `client: colocated` overrides the template's client placement. For every point in `points.yaml`, TP and EP both equal the number of serving GPUs. The target, draft, prefill and decode all use that same group. A separate CPU client occupies another four-GPU host at some points. Those four reserved GPUs do no inference. Check `physical_gpus`, `allocated_gpus`, rank placement and the scorer denominator before comparing results.
@@ -116,25 +120,16 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c17xorsplit` | 17 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c20xorsplit` | 20 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c36peerspg` | 36 | 8 | 12 | 36 | 7 | 4.07 |
-| `tp8c8lowc` | 8 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c15lowc` | 15 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c25gatepause` | 25 | 8 | 8 | 20 | 7 | 4.07 |
-| `tp8c26gatepause` | 26 | 8 | 8 | 20 | 7 | 4.07 |
-| `tp8c26gatepausex` | 26 | 8 | 8 | 24 | 7 | 4.07 |
-| `tp8c51hybrid` | 51 | 8 | 12 | 51 | 7 | 4.07 |
 | `tp8c94stackd` | 94 | 8 | 12 | 64 | 8 | 4.28 |
 | `tp8c94stackdten` | 94 | 8 | 12 | 64 | 8 | 4.28 |
 | `tp8c94stackdthirteen` | 94 | 8 | 12 | 64 | 8 | 4.28 |
 | `tp8c94stackbpf` | 94 | 8 | 12 | 64 | 7 | 4.07 |
-| `tp8c27sparse` | 27 | 8 | 8 | 20 | 7 | 4.07 |
-| `tp8c49hybrid` | 49 | 8 | 12 | 49 | 7 | 4.07 |
 | `tp8c8lowcctl` | 8 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c15lowcctl` | 15 | 8 | 8 | 8 | 7 | 4.07 |
 | `tp8c25ctl` | 25 | 8 | 8 | 7 | 7 | 4.07 |
 | `tp8c51hybridctl` | 51 | 8 | 12 | 51 | 7 | 4.07 |
 | `tp8c24sparse` | 24 | 8 | 8 | 7 | 7 | 4.07 |
 | `tp8c24sparseoff` | 24 | 8 | 8 | 7 | 7 | 4.07 |
-| `tp8c7lowc` | 7 | 8 | 8 | 8 | 7 | 4.07 |
 
 ## Controlled comparisons
 
@@ -236,8 +231,6 @@ The pinned runtime adds the following features. Each stays off unless a recipe s
 | Ergo: low-batch non-MoE decode fusions | `SGLANG_OPT_DSPARK_FUSED_MARKOV_STEP`, `SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO`, `SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK`, `SGLANG_OPT_ERGO_SIDE_GLUE` | `Ergo LM head on warp split-K` |
 | Ergo: request-owned DSpark verify tail | `SGLANG_OPT_ERGO_OWNER_TAIL` | `Ergo owner tail bound` |
 | Ergo: row-sharded target verify for large decode steps | `SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS` | `Ergo SP verify on` |
-| Scheduler: budgeted pausing of decoding requests and tail-budget admission gate | `SGLANG_OPT_ERGO_DECODE_PAUSE`, `SGLANG_OPT_ERGO_DECODE_PAUSE_DP`, `SGLANG_OPT_TAIL_BUDGET_GATE` | `Ergo decode pause enabled`; `Tail-budget gate enabled`; `Ergo decode pause runs per attention-DP group` |
-| Scheduler: dual tail-budget policy for low concurrency | `SGLANG_OPT_ERGO_DECODE_PAUSE=lowc` |  |
 | Ergo: parallel prompt encoding | `SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS` |  |
 | Ergo: FA4 context attention on SM103 | `SGLANG_OPT_ERGO_CTX_FA4` | `SM103 BF16 causal context using FA4` |
 | Scheduler: exact load-back span for prefill ranking | `SGLANG_OPT_EXACT_LOAD_BACK_SPAN` |  |
@@ -254,15 +247,13 @@ The pinned runtime adds the following features. Each stays off unless a recipe s
 | Ergo: online expert placement learned from served traffic | `SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL` | `Ergo expert balance on` |
 | Ergo: allow prefill-learned placement beside TP-sharded experts | `SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL` |  |
 | Ergo: any decode graph bucket under attention DP | `SGLANG_OPT_ERGO_DP_ANY_BUCKET` |  |
-| Scheduler: newest-first decode pausing | `SGLANG_OPT_ERGO_DECODE_PAUSE=newestfirst` |  |
-| Scheduler: slack-aware decode pairing | `SGLANG_OPT_ERGO_DECODE_PAUSE=slackpair` |  |
 | Ergo: per-token savings in sequence-parallel prefill | `SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS`, `SGLANG_OPT_ERGO_PREFILL_PEER_EMBED`, `SGLANG_OPT_ERGO_PREFILL_STRICT_NORMS`, `SGLANG_OPT_ERGO_PREFILL_LAST_ROWS`, `SGLANG_OPT_ERGO_CTX_FA4_WIDE`, `SGLANG_ERGO_SP_PEER_DIRECT_BF16` | `Ergo prefill savings` |
 | Cache: checkpoint-aware KV retention | `SGLANG_OPT_KV_RETAIN_KEEP_BACK`, `SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO` | `kv_retention enabled` |
 | Ergo: fused prefill and verify passes | `SGLANG_OPT_ERGO_FUSED_VERIFY` | `Fused prefill + verify on` |
 | Ergo: hybrid expert- and tensor-parallel experts for small DP decode steps | `SGLANG_OPT_ERGO_WIDE_TP_EXPERTS` | `Ergo wide TP experts enabled` |
 | Ergo: exact sparse FC2 for TP-sharded experts | `SGLANG_OPT_ERGO_SPARSE_W2` | `Ergo sparse W2 enabled` |
 
-The `grid-combine-local` DeepGEMM overlay adjusts register budgets, one TMA cache hint and a combine barrier for rank-local MegaMoE launches. The `wide-ep-group` overlay applies the same tuning above eight expert-parallel ranks and confines each broadcast output row to the eight ranks of the sender's attention group. Scheduling features that spend a tail budget hold or pause a bounded share of requests. `qualify.py` reports P95 and P99 latencies, the longest TTFT and P90 E2E-normalized interactivity for every run.
+The `grid-combine-local` DeepGEMM overlay adjusts register budgets, one TMA cache hint and a combine barrier for rank-local MegaMoE launches. The `wide-ep-group` overlay applies the same tuning above eight expert-parallel ranks and confines each broadcast output row to the eight ranks of the sender's attention group. `qualify.py` reports P95 and P99 latencies, the longest TTFT and P90 E2E-normalized interactivity for every run.
 
 ### One-client alternative
 
@@ -303,6 +294,7 @@ export PYTHONPATH="$PWD/inferencex-e2e"
 python3.11 -B experimental/ergo_fp4/render.py "$PWD" "$POINT_BASE" "$REPORT"
 python3.11 -B experimental/ergo_fp4/test_points.py
 python3.11 -B experimental/ergo_fp4/test_compare.py
+python3.11 -B experimental/ergo_fp4/test_compare_tco.py
 python3.11 -B experimental/ergo_fp4/test_release.py
 python3.11 -B experimental/ergo_fp4/test_fleet.py
 (cd experimental/ergo_fp4 && python3.11 -B -m unittest test_attest)
