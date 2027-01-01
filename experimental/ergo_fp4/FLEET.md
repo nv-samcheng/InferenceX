@@ -4,26 +4,47 @@
 
 | Point | Clients | Layout | Serving GPUs | Allocated GPUs | Golden AL |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `fleetc14pausepool` | 14 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc15pausepool` | 15 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc16slackpool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc17slackpool` | 17 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc42midtail` | 42 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
-| `fleetc44midtail` | 44 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
+| `fleetc22draftpool` | 22 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc22plainpool` | 22 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc22spfpool` | 22 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc23draftpool` | 23 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc23spfpool` | 23 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc24draftpool` | 24 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc36openleast` | 36 | 6x agg TP8 EP8 | 48 | 52 | 4.07 |
+| `fleetc36openpool` | 36 | 6x agg TP8 EP8 | 48 | 52 | 4.07 |
+| `fleetc40openpool` | 40 | 7x agg TP8 EP8 | 56 | 60 | 4.07 |
+| `fleetc16cappool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc16draftpool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc16fastpool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc17fastpool` | 17 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc25cappool` | 25 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
+| `fleetc25fastopen` | 25 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
+| `fleetc34draftopen` | 34 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc34poolopen` | 34 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc36draftopen` | 36 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc36fastopen` | 36 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc36poolopen` | 36 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc42hybdp` | 42 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
+| `fleetc44hybdp` | 44 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
+| `fleetc52draftpool` | 52 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc52plainpool` | 52 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc76dpfour` | 76 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
 | `fleetc76widepd` | 76 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc68widepd` | 68 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc47midtail` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc102pdpause` | 102 | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc170widepdpause` | 170 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc160widepd` | 160 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc190widepd` | 190 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
+| `fleetc102sparsepd` | 102 | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc136densepd` | 136 | 1x prefill TP8 EP8 + 4x decode TP8 EP8 | 40 | 44 | 4.07 |
+| `fleetc140dpfour` | 140 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
+| `fleetc160dpfour` | 160 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
+| `fleetc47ivpool` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc47sparsepool` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc47spfpool` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc48sparsepool` | 48 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc70splitpd` | 70 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
+| `fleetc74splitpd` | 74 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
 | `fleetc182widepd` | 182 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
-| `fleetc196pd` | 196 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc190widepd` | 190 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
 | `fleetc190pd` | 190 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc196pd` | 196 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
 | `fleetc208pdwindow` | 208 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc16poolctl` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc42poolctl` | 42 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
-| `fleetc47poolctl` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
 <!-- points -->
 
 ## Recipe format

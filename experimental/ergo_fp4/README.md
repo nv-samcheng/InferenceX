@@ -116,25 +116,15 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c17xorsplit` | 17 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c20xorsplit` | 20 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c36peerspg` | 36 | 8 | 12 | 36 | 7 | 4.07 |
-| `tp8c8lowc` | 8 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c15lowc` | 15 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c25gatepause` | 25 | 8 | 8 | 20 | 7 | 4.07 |
-| `tp8c26gatepause` | 26 | 8 | 8 | 20 | 7 | 4.07 |
-| `tp8c26gatepausex` | 26 | 8 | 8 | 24 | 7 | 4.07 |
-| `tp8c51hybrid` | 51 | 8 | 12 | 51 | 7 | 4.07 |
+| `tp8c15plainfour` | 15 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c15plainfourlong` | 15 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c15plainfourshort` | 15 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c24plainfcfs` | 24 | 8 | 8 | 7 | 7 | 4.07 |
+| `tp8c24plainseven` | 24 | 8 | 8 | 7 | 7 | 4.07 |
+| `tp8c24plainsix` | 24 | 8 | 8 | 6 | 7 | 4.07 |
+| `tp8c24plainsixctl` | 24 | 8 | 8 | 6 | 7 | 4.07 |
+| `tp8c25plainsix` | 25 | 8 | 8 | 6 | 7 | 4.07 |
 | `tp8c94stackd` | 94 | 8 | 12 | 64 | 8 | 4.28 |
-| `tp8c94stackdten` | 94 | 8 | 12 | 64 | 8 | 4.28 |
-| `tp8c94stackdthirteen` | 94 | 8 | 12 | 64 | 8 | 4.28 |
-| `tp8c94stackbpf` | 94 | 8 | 12 | 64 | 7 | 4.07 |
-| `tp8c27sparse` | 27 | 8 | 8 | 20 | 7 | 4.07 |
-| `tp8c49hybrid` | 49 | 8 | 12 | 49 | 7 | 4.07 |
-| `tp8c8lowcctl` | 8 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c15lowcctl` | 15 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c25ctl` | 25 | 8 | 8 | 7 | 7 | 4.07 |
-| `tp8c51hybridctl` | 51 | 8 | 12 | 51 | 7 | 4.07 |
-| `tp8c24sparse` | 24 | 8 | 8 | 7 | 7 | 4.07 |
-| `tp8c24sparseoff` | 24 | 8 | 8 | 7 | 7 | 4.07 |
-| `tp8c7lowc` | 7 | 8 | 8 | 8 | 7 | 4.07 |
 
 ## Controlled comparisons
 
@@ -236,8 +226,6 @@ The pinned runtime adds the following features. Each stays off unless a recipe s
 | Ergo: low-batch non-MoE decode fusions | `SGLANG_OPT_DSPARK_FUSED_MARKOV_STEP`, `SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO`, `SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK`, `SGLANG_OPT_ERGO_SIDE_GLUE` | `Ergo LM head on warp split-K` |
 | Ergo: request-owned DSpark verify tail | `SGLANG_OPT_ERGO_OWNER_TAIL` | `Ergo owner tail bound` |
 | Ergo: row-sharded target verify for large decode steps | `SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS` | `Ergo SP verify on` |
-| Scheduler: budgeted pausing of decoding requests and tail-budget admission gate | `SGLANG_OPT_ERGO_DECODE_PAUSE`, `SGLANG_OPT_ERGO_DECODE_PAUSE_DP`, `SGLANG_OPT_TAIL_BUDGET_GATE` | `Ergo decode pause enabled`; `Tail-budget gate enabled`; `Ergo decode pause runs per attention-DP group` |
-| Scheduler: dual tail-budget policy for low concurrency | `SGLANG_OPT_ERGO_DECODE_PAUSE=lowc` |  |
 | Ergo: parallel prompt encoding | `SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS` |  |
 | Ergo: FA4 context attention on SM103 | `SGLANG_OPT_ERGO_CTX_FA4` | `SM103 BF16 causal context using FA4` |
 | Scheduler: exact load-back span for prefill ranking | `SGLANG_OPT_EXACT_LOAD_BACK_SPAN` |  |
@@ -254,15 +242,17 @@ The pinned runtime adds the following features. Each stays off unless a recipe s
 | Ergo: online expert placement learned from served traffic | `SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL` | `Ergo expert balance on` |
 | Ergo: allow prefill-learned placement beside TP-sharded experts | `SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL` |  |
 | Ergo: any decode graph bucket under attention DP | `SGLANG_OPT_ERGO_DP_ANY_BUCKET` |  |
-| Scheduler: newest-first decode pausing | `SGLANG_OPT_ERGO_DECODE_PAUSE=newestfirst` |  |
-| Scheduler: slack-aware decode pairing | `SGLANG_OPT_ERGO_DECODE_PAUSE=slackpair` |  |
 | Ergo: per-token savings in sequence-parallel prefill | `SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS`, `SGLANG_OPT_ERGO_PREFILL_PEER_EMBED`, `SGLANG_OPT_ERGO_PREFILL_STRICT_NORMS`, `SGLANG_OPT_ERGO_PREFILL_LAST_ROWS`, `SGLANG_OPT_ERGO_CTX_FA4_WIDE`, `SGLANG_ERGO_SP_PEER_DIRECT_BF16` | `Ergo prefill savings` |
 | Cache: checkpoint-aware KV retention | `SGLANG_OPT_KV_RETAIN_KEEP_BACK`, `SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO` | `kv_retention enabled` |
 | Ergo: fused prefill and verify passes | `SGLANG_OPT_ERGO_FUSED_VERIFY` | `Fused prefill + verify on` |
 | Ergo: hybrid expert- and tensor-parallel experts for small DP decode steps | `SGLANG_OPT_ERGO_WIDE_TP_EXPERTS` | `Ergo wide TP experts enabled` |
 | Ergo: exact sparse FC2 for TP-sharded experts | `SGLANG_OPT_ERGO_SPARSE_W2` | `Ergo sparse W2 enabled` |
+| Ergo: output-split experts inside row-sharded verify across two DP groups | `SGLANG_OPT_ERGO_SPLIT_EXPERTS` | `Ergo split experts: capturing` |
+| Ergo: fused sequence-parallel prefill loop | `SGLANG_OPT_ERGO_SP_FUSED_MIN_TOKENS` | `Ergo fused SP prefill on` |
+| Ergo: faster DSpark draft graph stages | `SGLANG_OPT_ERGO_DRAFT` | `Ergo draft on` |
+| Ergo: optionally release dense FC2 weights replaced by sparse FC2 | `SGLANG_OPT_ERGO_SPARSE_W2_REPLACE` | `Ergo sparse W2 replaces the dense W2 copy` |
 
-The `grid-combine-local` DeepGEMM overlay adjusts register budgets, one TMA cache hint and a combine barrier for rank-local MegaMoE launches. The `wide-ep-group` overlay applies the same tuning above eight expert-parallel ranks and confines each broadcast output row to the eight ranks of the sender's attention group. Scheduling features that spend a tail budget hold or pause a bounded share of requests. `qualify.py` reports P95 and P99 latencies, the longest TTFT and P90 E2E-normalized interactivity for every run.
+The `grid-combine-local` DeepGEMM overlay adjusts register budgets, one TMA cache hint and a combine barrier for rank-local MegaMoE launches. The `wide-ep-group` overlay applies the same tuning above eight expert-parallel ranks and confines each broadcast output row to the eight ranks of the sender's attention group. No catalogued point uses the decode-pausing or tail-budget admission code that remains in the runtime, and [reviewed.yaml](reviewed.yaml) admits neither. `qualify.py` reports P95 and P99 latencies, the longest TTFT and P90 E2E-normalized interactivity for every run.
 
 ### One-client alternative
 

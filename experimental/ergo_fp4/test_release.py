@@ -206,6 +206,54 @@ class ReviewedTest(Scratch):
         with self.assertRaisesRegex(ValueError, "wide-ep-group"):
             render.check_combinations({"args": wide, "env": {}}, "wide-ep-group")
 
+    def test_added_combinations(self) -> None:
+        args = {
+            "tensor-parallel-size": 8,
+            "expert-parallel-size": 8,
+            "disable-attn-tp-gather": True,
+            "enable-shared-experts-attn-tp": True,
+            "moe-a2a-backend": "megamoe",
+            "speculative-dspark-block-size": 7,
+        }
+        wide = {**args, "tensor-parallel-size": 16, "expert-parallel-size": 16, "attn-dp-size": 2}
+        draft = {"SGLANG_OPT_ERGO_DRAFT": "1", "SGLANG_OPT_DFLASH_AR_NORM_FUSION": "1"}
+        fused = {
+            "SGLANG_OPT_ERGO_SP_FUSED_MIN_TOKENS": "64",
+            "SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL": "1",
+            "SGLANG_ERGO_SP_REPLICATED_SHARED": "1",
+            "SGLANG_ERGO_FUSE_QK_NORM": "1",
+            "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "4096",
+        }
+        split = {
+            "SGLANG_OPT_ERGO_SPLIT_EXPERTS": "1",
+            "SGLANG_OPT_ERGO_MEGA_MOE_DP": "broadcast",
+            "SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS": "64",
+        }
+        for a, env in ((args, draft), (args, fused), (wide, split)):
+            render.check_combinations({"args": a, "env": env})
+        for a, env in (
+            (wide, draft),
+            ({**args, "speculative-dspark-block-size": 6}, draft),
+            (args, {**fused, "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "0"}),
+            ({**args, "disaggregation-mode": "decode"}, fused),
+            (args, split),
+            (wide, {**split, "SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS": "0"}),
+            (args, {"SGLANG_OPT_ERGO_SPARSE_W2_REPLACE": "all"}),
+            (wide, {**split, "SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS": "256"}),
+            (
+                {**wide, "speculative-dspark-block-size": 8},
+                {"SGLANG_OPT_ERGO_WIDE_TP_EXPERTS": "1"},
+            ),
+            (
+                {**args, "enable-unified-cache-external-linker": True},
+                {"SGLANG_OPT_KV_RETAIN_KEEP_BACK": "4096"},
+            ),
+            (args, {"SGLANG_OPT_ERGO_DECODE_PAUSE": "dual"}),
+            (args, {"SGLANG_OPT_TAIL_BUDGET_GATE": "k=6"}),
+        ):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                render.check_combinations({"args": a, "env": env})
+
     def test_committed_table(self) -> None:
         render.reviewed()
 

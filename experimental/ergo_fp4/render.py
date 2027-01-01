@@ -227,6 +227,27 @@ def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None
         "sparse FC2 needs scheduled TP experts up to 128 rows on a full GPU",
     )
     check(
+        not any(on(k) for k in ("ERGO_DECODE_PAUSE", "ERGO_DECODE_PAUSE_DP", "TAIL_BUDGET_GATE")),
+        "decode pausing and tail-budget admission are not admitted",
+    )
+    check(
+        not on("ERGO_WIDE_TP_EXPERTS") or args.get("speculative-dspark-block-size") == 7,
+        "wide TP experts serve only multiples of eight rows and need DSpark depth 7",
+    )
+    if on("KV_RETAIN_KEEP_BACK") or on("KV_RETAIN_PROMPT_ONLY") or on("HICACHE_DRAFT_WINDOW_RATIO"):
+        check(
+            not args.get("enable-unified-cache-external-linker")
+            and not args.get("hicache-storage-backend")
+            and (
+                args.get("disaggregation-mode") == "decode"
+                or (
+                    args.get("enable-hierarchical-cache")
+                    and args.get("hicache-write-policy") == "write_back"
+                )
+            ),
+            "KV retention needs write-back HiCache without an external store",
+        )
+    check(
         not on("ERGO_SPARSE_W2_REPLACE") or on("ERGO_SPARSE_W2"),
         "releasing dense FC2 weights needs sparse FC2",
     )
@@ -265,11 +286,11 @@ def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None
             tp == args["expert-parallel-size"] == 16
             and width == 8
             and on("ERGO_MEGA_MOE_DP")
-            and spv > 0
+            and 0 < spv <= 224
             and not on("ERGO_EXPERT_BALANCE_PREFILL")
             and not on("ERGO_EP8_REPLICAS")
         ),
-        "split experts need row-sharded verify on two attention groups of eight",
+        "split experts need row-sharded verify from at most 224 rows on two attention groups of eight",
     )
     if overlay == "wide-ep-group":
         check(
