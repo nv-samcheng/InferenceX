@@ -29,3 +29,28 @@ For disaggregation, use stock routing and compare one client per decode slot wit
 Freeze each point before running it. Do not derive scheduling parameters from evaluation targets or replay events. Report every completed run and explain any exclusion or retry. The [offline comparator](COMPARE.md) tests each full score independently against all six reference rows. Follow up numerical winners with matched native quality and fresh-clone reproduction. Count a reproduced win only if both deployments pass the same rule against the same row and satisfy the evidence checks. Record TTFT, interactivity, both throughput rates, errors, grace cancellations, E2E and latency tails, plus stock comparisons. Inspect per-session waiting times for starvation.
 
 Keep checkpoint, activation, cache, compute and accumulation precision unchanged. Use reversible layouts for model and cache data. Some optional kernels change the order of FP32 sums. Verify active arithmetic and transport for each feature separately. Passing task-level accuracy checks alone cannot establish bitwise equality.
+
+## Matched tests on one worker
+
+All of these workers use TP8 EP8 and eight inference GPUs. The high-load points reserve a separate four-GPU host for the client. They use the same 64-slot maximum, 16K prefill chunks and shortest-prefill-first ordering with aging. The two offered loads bracket 64 slots at three quarters and one and a half times capacity. These points adapt existing AgentX-exposed templates. The high-load comparisons change one setting within each pair.
+
+| Control | Variant | Difference |
+| --- | --- | --- |
+| `tp8c8early` | `tp8c8fcrows` | Project draft inputs from local prefill rows before gathering. Verify parity in a separate diagnostic. |
+| `tp8c48serve` | `tp8c48ready` | Remove the eight-step forced decode interval used with at least sixteen running requests. |
+| `tp8c96static` | `tp8c96serve` | Rebalance experts using observed prefill route counts over 1,048,576-token windows. |
+
+Both C48 deployments use a seven-token draft. Both C96 deployments use an eight-token draft. These groups also differ in expert execution and graph capture. Compare within each pair and report any regression in latency, interactivity, throughput or quality.
+
+## Transport checks
+
+This branch removes budget-based decode pauses and admission gates. The DSpark column projection disables reduced-precision BF16 reduction for the duration of its narrower GEMM. The replicated projection remains available. Use identical source pins on every rank.
+
+Two communication protocols previously changed the sign of some zero values. The paired SGLang push functions now encode and restore zero words before computation. The Mega TP expert mailbox reserves a BF16 NaN marker instead of negative zero. Both protocols preserve finite payloads including signed zeros. They are specific to floating-point inference. The SGLang push path quiets one signaling NaN code on collision, and the Mega path maps one reserved NaN to another NaN. These checks assume finite model data. Reject a run with non-finite model values. The protocols do not support arbitrary bit patterns as integer data.
+
+Run these host checks from the source directory set by [SOURCE_BUILD.md](SOURCE_BUILD.md). They check payload handling and partial writes. They cannot establish device synchronization or model parity.
+
+```bash
+python3.11 -IB sglang/test/manual/ergo/test_push_zero_bits.py -v
+python3.11 -IB sgl-nvidia-mega/test/unit/test_ergo_mailbox_bits.py -v
+```
