@@ -46,6 +46,8 @@ PE8 = {
     "SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM": "1",
 }
 FEATURES = {
+    "ERGO_DG_GRID_COMBINE": "1",
+    "SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS": "64",
     "SGLANG_ERGO_LONG_TEXT_THREADS": "4",
     "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "4096",
     "SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS": "64",
@@ -114,6 +116,20 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
         return
     check(tp == 8 and role["nodes"] == 2, "extensions require TP8")
     check(all(patch[k] == FEATURES[k] for k in extra), "unexpected feature setting")
+    check(
+        ("ERGO_DG_GRID_COMBINE" in extra) == ("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS" in extra),
+        "incomplete grid combine options",
+    )
+    if "ERGO_DG_GRID_COMBINE" in extra:
+        check(
+            not pe and "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER" in extra
+            and args["max-running-requests"] == 64
+            and args["speculative-dspark-block-size"] == 7
+            and args["moe-a2a-backend"] == "megamoe"
+            and env.get("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M") == "19"
+            and env.get("SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK") == "3840",
+            "grid combine requires the TP8 C64 recipe",
+        )
     if pe:
         check(all(patch.get(k) == v for k, v in PE8.items()), "incomplete PE8 settings")
         check(

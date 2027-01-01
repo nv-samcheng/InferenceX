@@ -10,6 +10,7 @@ mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$W/engine/work"
 cd "$W/engine/work"
 if [[ "$ERGO_BUILD" == 1 ]]; then
     python3 "$RELEASE/build_server.py" "$RELEASE/server-source" "$W/engine/build" \
+        --config "$RELEASE/reference/$POINT.json" \
         >"$RUN/build-$SLURM_PROCID.log" 2>&1
     source "$W/engine/build/env.sh"
     cp "$W/engine/build/build.json" "$RUN/build-$SLURM_PROCID.json"

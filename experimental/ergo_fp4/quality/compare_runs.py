@@ -69,7 +69,12 @@ def build_identity(build: Json, revision: str) -> Json:
         "rust_from_image",
         "build_script_sha256",
     )
-    return {key: build[key] for key in fields}
+    identity = {key: build[key] for key in fields}
+    if "grid_combine" in build:
+        identity["grid_combine"] = {
+            key: build["grid_combine"][key] for key in ("header", "original", "installed")
+        }
+    return identity
 
 
 def compare(timed: Path, native: Path) -> Json:

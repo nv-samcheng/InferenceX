@@ -16,6 +16,95 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# Image dependency sgl-deep-gemm 0.2.9 with the Ergo JIT patches.
+DG_HEADER = Path("include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh")
+DG_STOCK = "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e"
+DG_TUNED = "c4080d7444129a73eeac1107185ac2ec0bcd46d80a1a383c164cf48df3687a8d"
+
+
+def split_header(original: bytes) -> bytes:
+    """Target the C64 TP8 E256 broadcast specialization at 17 to 64 rows per rank."""
+    if hashlib.sha256(original).hexdigest() != DG_STOCK:
+        raise ValueError("DeepGEMM source mismatch")
+    code = original.decode()
+    start = code.index("    constexpr uint32_t kNumDispatchRegisters =")
+    end = code.index("    DG_STATIC_ASSERT(kNumDispatchRegisters", start)
+    # Physical image target SM103 can use the family SM100 instruction set.
+    guard = """    // Private C64 policy. The eight-chunk path uses the original grid barrier.
+    constexpr bool kErgoTP8 =
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || __CUDA_ARCH__ == 1030)
+        kSmallMFlags == 3u and kUseReLU2 and kUseSimtPull and kBroadcastY and
+        kMmaKind == MmaKind::MXFP8FP4 and kPerExpertPostNormWeight and
+        not kUseFp8Combine and not kUseXScales and kNumSMs == 150 and kNumTopk == 8 and
+        kNumExperts == 256 and kNumSharedExperts == 0 and kHidden == 8192 and
+        kIntermediateHidden == 4096 and kNumMaxTokensPerRank == 3840 and kNumRanks == 8 and
+        kNumDispatchThreads == 128 and kNumNonEpilogueThreads == 128 and
+        kNumEpilogueThreads == 256 and BLOCK_M == 64 and
+        BLOCK_N == 128 and BLOCK_K == 128;
+#else
+        false;
+#endif
+    using ErgoHint = cute::TMA::CacheHintSm100;
+    constexpr uint64_t kErgoInputScale = static_cast<uint64_t>(
+        kErgoTP8 and BLOCK_M == 64 ? ErgoHint::EVICT_LAST : ErgoHint::EVICT_NORMAL);
+"""
+    budgets = code[start:end]
+    for group, nregs in (("Dispatch", 112), ("Epilogue", 176)):
+        key = f"kNum{group}Registers = "
+        budgets = budgets.replace(key, key + f"kErgoTP8 ? {nregs} :\n        ")
+    reset = f"#line {code[:end].count(chr(10)) + 1}\n"
+    code = code[:start] + budgets + reset + code[end:]
+    sync = "    constexpr bool kSmallMLastArriver = (kSmallMFlags & 2u) != 0;"
+    pos = code.index(sync)
+    assert code.count(sync) == 1
+    reset = f"#line {code[:pos].count(chr(10)) + 1}\n"
+    # Preserve the mailbox path. The shape guard and the server-side build
+    # switch restrict this change to an explicitly selected larger-row recipe.
+    code = code[:pos] + guard + reset + sync[:-1] + " and not kErgoTP8;" + code[pos+len(sync):]
+    call = "tma::copy<SF_BLOCK_M, 1, 0>"
+    pos = code.rindex(call + "(")
+    code = code[:pos] + code[pos:].replace(call, call[:-1] + ", uint32_t, false, kErgoInputScale>", 1)
+    result = code.encode()
+    if hashlib.sha256(result).hexdigest() != DG_TUNED:
+        raise ValueError("Unexpected DeepGEMM output")
+    return result
+
+
+def checked_copy(source: str, target: str) -> str:
+    """Check each copied dependency against its member in the pinned image."""
+    expected = digest(Path(source))
+    path = shutil.copy2(source, target)
+    if digest(Path(path)) != expected:
+        raise RuntimeError("DeepGEMM dependency copy mismatch")
+    return path
+
+
+def prepare_grid_combine(output: Path, source: Path = Path("/dg/deep_gemm")) -> dict[str, str]:
+    """Use a private image copy for this invocation. No cached code is shared."""
+    code = split_header((source / DG_HEADER).read_bytes())
+    target = output / "dg" / "deep_gemm"
+    shutil.copytree(source, target, copy_function=checked_copy)
+    (target / DG_HEADER).write_bytes(code)
+    if digest(source / DG_HEADER) != DG_STOCK or digest(target / DG_HEADER) != DG_TUNED:
+        raise RuntimeError("DeepGEMM header verification failed")
+    return dict(header=str(DG_HEADER), original=DG_STOCK, installed=DG_TUNED)
+
+
+def split_enabled(config: Path | None) -> bool:
+    if config is None:
+        return False
+    env = json.loads(config.read_bytes())["official"]["roles"]["agg"]["env"]
+    option = env.get("ERGO_DG_GRID_COMBINE", "0")
+    if option not in ("0", "1"):
+        raise ValueError("ERGO_DG_GRID_COMBINE must be 0 or 1")
+    if option == "1" and (
+        env.get("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M") != "19"
+        or env.get("SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK") != "3840"
+    ):
+        raise ValueError("Incompatible Ergo MegaMoE settings")
+    return option == "1"
+
+
 def verify_and_unpack(source: Path, output: Path) -> dict:
     manifest = json.loads((source / "manifest.json").read_text())
     for name in ("sglang", "sgl-nvidia-mega"):
@@ -123,6 +212,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--config", type=Path)
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True)
@@ -138,6 +228,16 @@ def main() -> None:
         "SGL_NVIDIA_MEGA_COMMIT": manifest["sgl-nvidia-mega"]["commit"],
         "SGLANG_CACHE_DIR": str(output / "cache"),
     }
+    stream = split_enabled(args.config)
+    if stream:
+        if "SGLANG_DG_CACHE_DIR" in os.environ:
+            raise ValueError("Unexpected DeepGEMM cache override")
+        header = prepare_grid_combine(output)
+        cache = str(output / "cache" / "deep_gemm")
+        updates.update(
+            PYTHONPATH=f"{site}:{output / 'dg'}",
+            DG_JIT_CACHE_DIR=cache,
+        )
     check = subprocess.check_output(
         [
             sys.executable,
@@ -168,6 +268,26 @@ print(json.dumps({m.__name__: m.__file__ for m in (sglang, sgl_nvidia_mega, ergo
         "imports": imports,
         "build_script_sha256": digest(Path(__file__)),
     }
+    if stream:
+        imported = subprocess.check_output(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                "import torch\nimport deep_gemm as dg\nprint(dg.__file__)",
+            ],
+            env={**os.environ, **updates},
+            text=True,
+        ).splitlines()[-1]
+        if Path(imported).resolve(strict=True).parent != output / "dg" / "deep_gemm":
+            raise RuntimeError("DeepGEMM resolved outside private build")
+        receipt["grid_combine"] = dict(
+            header,
+            module=imported,
+            cache=cache,
+            pythonpath=updates["PYTHONPATH"],
+            cache_root=updates["SGLANG_CACHE_DIR"],
+        )
     (output / "build.json").write_text(json.dumps(receipt, indent=2) + "\n")
     (output / "env.sh").write_text(
         "".join(f"export {key}={shlex.quote(value)}\n" for key, value in updates.items())

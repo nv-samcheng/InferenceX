@@ -20,6 +20,11 @@ from typing import Any
 
 Json = dict[str, Any]
 
+# Independent verifier pins. The native client runs with Python safe path enabled.
+DG_HEADER = Path("include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh")
+DG_STOCK = "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e"
+DG_TUNED = "c4080d7444129a73eeac1107185ac2ec0bcd46d80a1a383c164cf48df3687a8d"
+
 MODEL = "Amazon-FMR/Ergo"
 REVISION = "6c3135eb42c8ef2ae46eb693e1a503f57432ff26"
 DRAFT_REVISION = "dd6ea892381880c614a3b6167efb37ebd6dc781f"
@@ -131,6 +136,40 @@ def build_proof(run: Path, rank: int, revision: str) -> dict[str, str]:
     return {**pins, "site": str(site)}
 
 
+def split_proof(receipt: Json, cfg: Json) -> dict[str, str]:
+    option = cfg["official"]["roles"]["agg"]["env"].get("ERGO_DG_GRID_COMBINE", "0")
+    require(option in ("0", "1"), "invalid grid combine option")
+    if option == "0":
+        require("grid_combine" not in receipt, "unexpected DeepGEMM override")
+        return {}
+
+    site = Path(receipt["imports"]["sglang"]).parents[1]
+    require(site.is_absolute() and ".." not in site.parts and site.name == "site", "invalid site")
+    private = site.parent / "dg"
+    root = site.parent / "cache"
+    cache = str(root / "deep_gemm")
+    pythonpath = os.pathsep.join((str(site), str(private)))
+    require(
+        receipt.get("grid_combine")
+        == dict(
+            header=str(DG_HEADER),
+            original=DG_STOCK,
+            installed=DG_TUNED,
+            module=str(private / "deep_gemm" / "__init__.py"),
+            cache=cache,
+            pythonpath=pythonpath,
+            cache_root=str(root),
+        ),
+        "private DeepGEMM build mismatch",
+    )
+    return {
+        "ERGO_DG_GRID_COMBINE": "1",
+        "PYTHONPATH": pythonpath,
+        "SGLANG_CACHE_DIR": str(root),
+        "DG_JIT_CACHE_DIR": cache,
+    }
+
+
 def native_limits(env: Mapping[str, str]) -> dict[str, str | None]:
     """Capture only these launch controls. A null value means the key was absent."""
     return {k: env.get(k) for k in NATIVE_LIMIT_KEYS}
@@ -150,6 +189,7 @@ def attest(spec: Json, pid: int) -> Json:
     env = {}
     builds = {}
     limits = {}
+    split_env = {}
     for item in (proc / "environ").read_bytes().split(b"\0"):
         key, _, value = item.partition(b"=")
         name = os.fsdecode(key)
@@ -157,6 +197,10 @@ def attest(spec: Json, pid: int) -> Json:
             require(name not in limits, "duplicate native limit control")
             limits[name] = value.decode()
         if "build" in spec:
+            if "grid_environment" in spec:
+                require(name != "SGLANG_DG_CACHE_DIR", "unexpected DeepGEMM cache override")
+                if name in spec["grid_environment"]:
+                    split_env[name] = os.fsdecode(value)
             if name in BUILD_KEYS:
                 builds[name] = os.fsdecode(value)
             elif name == "PYTHONPATH":
@@ -165,7 +209,10 @@ def attest(spec: Json, pid: int) -> Json:
             env[key.decode()] = value.decode()
     require(builds == spec.get("build", {}), "child import path or source commit mismatch")
     require(env == simulation(spec["env"]), "child simulation configuration mismatch")
+    require(split_env == spec.get("grid_environment", {}), "child DeepGEMM mismatch")
     extra = {}
+    if split_env:
+        extra["grid_environment"] = split_env
     if spec["mode"] == "native":
         require(native_limits(limits) == native_limits(spec["env"]), "native limit controls mismatch")
         extra["native_limits"] = native_limits(limits)
@@ -213,6 +260,11 @@ def verify(run: Path, mode: str) -> Json:
         if cfg["ergo_build"] == 1:
             proof = build_proof(run, rank, cfg["infx_revision"])
             receipt = read(f"build-{rank}.json")
+            stream = split_proof(receipt, cfg)
+            require(
+                stream == spec.get("grid_environment", {}) == started.get("grid_environment", {}),
+                "DeepGEMM launch evidence mismatch",
+            )
             if common_source is None:
                 common_source = receipt["source"]
             require(receipt["source"] == common_source, "server ranks used different sources")
@@ -660,6 +712,11 @@ def serve(opt: argparse.Namespace) -> None:
                 "wrong builder",
             )
             spec["build"] = build_proof(run, rank, cfg["infx_revision"])
+            stream = split_proof(receipt, cfg)
+            if stream:
+                require("SGLANG_DG_CACHE_DIR" not in env, "unexpected DeepGEMM cache override")
+                require(all(env.get(k) == v for k, v in stream.items()), "DeepGEMM path mismatch")
+                spec["grid_environment"] = stream
         inherited = sorted(
             k for k in env if k.startswith(("SGLANG_", "NCCL_")) and k not in spec["env"]
         )

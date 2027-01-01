@@ -87,13 +87,14 @@ and node rank `SLURM_PROCID`. Use a new scratch directory per launch.
 ```bash
 set -eo pipefail
 source "$RELEASE/check_env.sh"
-check_env_vars W RUN RELEASE SLURM_PROCID
+check_env_vars W RUN RELEASE SLURM_PROCID POINT
 export HOME="$W/engine/home" TMPDIR="$W/engine/tmp" XDG_CACHE_HOME="$W/engine/cache"
 export HF_HUB_OFFLINE=1 HF_HUB_CACHE=/hf_hub_cache PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 TZ=UTC
 unset PYTHONOPTIMIZE PYTHONSTARTUP
 mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$W/engine/work"
 cd "$W/engine/work"
 python3 "$RELEASE/build_server.py" "$RELEASE/server-source" "$W/engine/build" \
+    --config "$RELEASE/reference/$POINT.json" \
     >"$RUN/build-$SLURM_PROCID.log" 2>&1
 source "$W/engine/build/env.sh"
 cp "$W/engine/build/build.json" "$RUN/build-$SLURM_PROCID.json"
@@ -110,3 +111,23 @@ kernels when warming up. Review each `build-*.json` for the source commits, whee
 hashes, Rust extension hashes and the paths of the loaded modules. The package
 version reported by the offline build can be `0.0.0` because the archive omits
 Git metadata. Identify the deployment by the full revisions and file hashes.
+
+## Grid barrier and eight-chunk combine for intermediate verification batches
+
+Compare tp8c64spgrep with tp8c64spgrepgrid on the same release.
+The second sets ERGO_DG_GRID_COMBINE=1 and
+SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS=64 in profiling and native
+evaluation. The launcher verifies the custom DeepGEMM header digest and the
+private JIT cache. The normal client, SGLang and Mega archives are unchanged.
+
+With the existing mask 19, local rows 1 through 16 keep mailbox dispatch.
+At 17 through 64 the host drops mailbox bit 16. In the selected broadcast
+kernel with flags 3, the header disables the last-arriver optimization.
+Eight-chunk combine uses its original grid barrier. The dispatch, main-loop
+and epilogue register budgets become 112/40/176 and input scale loads use
+EVICT_LAST. The compile-time guard selects MXFP8 × MXFP4 ReLU² per-expert
+post-norm, BM64, TP8 E256 top-8, 3840 capacity, 150 SMs, SM100f or SM103.
+The compile-time option leaves all other templates unchanged. Raising
+the row limit also changes host flag selection on eligible local-output
+and small extend launches. The full-server comparison tests the combined
+change. Unordered FP32 norm atomics can differ between repetitions.
