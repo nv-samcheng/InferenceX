@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from render import POINT, resolve
+from render import POINT, check_extensions, resolve
 from server import mode_env, simulation
 
 HERE = Path(__file__).resolve().parent
@@ -375,6 +375,61 @@ class RecipeTest(unittest.TestCase):
         off["env"]["SGLANG_OPT_ERGO_PERSISTENT_EXPERTS"] = "0"
         with self.assertRaises(ValueError):
             resolve(IX, "tp8c4tsixunioncolo", off, "0" * 40)
+
+    def test_sp_verify(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c78fmcolo"
+        base = points[key]
+        threshold = "SGLANG_OPT_ERGO_VERIFY_SEQ_PARALLEL_MIN_ROWS"
+        attn = "SGLANG_OPT_ERGO_VERIFY_RS_NORM"
+        moe = "SGLANG_OPT_ERGO_VERIFY_MOE_RS_NORM"
+        gather = "SGLANG_OPT_ERGO_VERIFY_RS_GATHER"
+        control = resolve(IX, key, base, "0" * 40)
+        option = copy.deepcopy(base)
+        flags = {threshold: "136", attn: "1", moe: "1", gather: "1"}
+        option["env"].update(flags)
+        cfg = resolve(IX, key, option, "0" * 40)
+        expected = copy.deepcopy(control["official"])
+        expected["roles"]["agg"]["env"].update(flags)
+        self.assertEqual(cfg["official"], expected)
+        self.assertEqual(cfg["example_argv"], control["example_argv"])
+        self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+        for mode in ("native", "agentx"):
+            env = mode_env(dict(cfg, ergo_mode=mode), mode, "192.0.2.1")
+            self.assertEqual({k: env[k] for k in flags}, flags)
+        for group, k, v in (
+            ("env", "SGLANG_ERGO_SEQ_PARALLEL_MULTIMEM", "0"),
+            ("env", "SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL", "0"),
+            ("env", "SGLANG_OPT_ERGO_FUSE_FFN_OUT_NORMS", "0"),
+            ("args", "enable-shared-experts-attn-tp", False),
+            ("args", "enable-dp-attention", True),
+            ("args", "speculative-dspark-block-size", 6),
+            ("args", "dtype", "float16"),
+        ):
+            role = copy.deepcopy(cfg["official"]["roles"]["agg"])
+            role[group][k] = v
+            with self.subTest(k=k), self.assertRaises(ValueError):
+                check_extensions(8, role, option["env"])
+        for overrides in (
+            {threshold: "128"}, {threshold: 136}, {threshold: None},
+            {attn: "0"}, {moe: True}, {gather: "2"},
+        ):
+            bad = copy.deepcopy(option)
+            bad["env"].update(overrides)
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                resolve(IX, key, bad, "0" * 40)
+        missing = copy.deepcopy(option)
+        del missing["env"][threshold]
+        with self.assertRaisesRegex(ValueError, "SP verify"):
+            resolve(IX, key, missing, "0" * 40)
+        orphan = copy.deepcopy(base)
+        orphan["env"].update({threshold: "136", gather: "1"})
+        with self.assertRaisesRegex(ValueError, "SP verify gather"):
+            resolve(IX, key, orphan, "0" * 40)
+        gap = copy.deepcopy(option)
+        gap["args"]["cuda-graph-bs-decode"].remove(16)
+        with self.assertRaisesRegex(ValueError, "SP verify"):
+            resolve(IX, key, gap, "0" * 40)
 
     def test_f6_c78_point(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
