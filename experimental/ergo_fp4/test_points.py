@@ -122,9 +122,20 @@ class RecipeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     resolve(IX, point, patch, "0" * 40)
 
-    def test_out_of_grid_traffic_is_rejected(self) -> None:
-        with self.assertRaises(ValueError):
-            resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
+    def test_key_sets_client_concurrency(self) -> None:
+        template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
+        cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
+        self.assertEqual(cfg["client_env"]["CONC"], "12")
+        self.assertEqual(cfg["client_env"]["CONC_LIST"], "12")
+        cli = cfg["example_argv"]
+        self.assertEqual(cli[cli.index("--concurrency") + 1], "12")
+        self.assertEqual(cfg["official"], template["official"])
+        self.assertNotEqual(
+            cfg["client_env"]["RECIPE_FINGERPRINT"], template["client_env"]["RECIPE_FINGERPRINT"]
+        )
+        for key in ("tp8c0", "tp8c012", "tp6c12"):
+            with self.assertRaises(ValueError):
+                resolve(IX, key, {"template": "tp8c14"}, "0" * 40)
 
     def test_timed_native_pairs(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())

@@ -16,7 +16,7 @@ from infx.srt_slurm.synthetic_acceptance import SGLANG_VARIABLES, build_override
 from infx.srt_slurm.variants import deep_merge
 
 MASTER_KEY = "ergo-fp4-gb300-sglang-agentic-dspark"
-POINT = re.compile(r"tp(4|8)c(1|4|8|16|32|64)[a-z]*")
+POINT = re.compile(r"tp(4|8)c([1-9][0-9]*)[a-z]*")
 ARGS = {
     "chunked-prefill-size",
     "cuda-graph-backend-prefill",
