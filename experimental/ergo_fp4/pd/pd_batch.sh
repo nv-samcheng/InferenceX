@@ -2,7 +2,7 @@
 set -eo pipefail
 umask 077
 export TZ=UTC
-[[ $# == 3 && $1 =~ ^p[48]x[1-9]d[48]x[1-9]c[1-9][0-9]*[a-z]*(final|quality)$ &&
+[[ $# == 3 && $1 =~ ^(p[48]x[1-9]d[48]x[1-9]|a8x[2-9])c[1-9][0-9]*[a-z]*(final|quality)$ &&
     $2 =~ ^g[1-9][0-9]*$ && $3 =~ ^[0-9a-f]{64}$ ]] || exit 2
 export POINT=$1 GEN=$2
 pin=$3

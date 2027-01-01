@@ -22,6 +22,8 @@ from infx.results.agentic import _gpu_shape  # noqa: E402
 from infx.srt_slurm.synthetic_acceptance import SGLANG_VARIABLES, build_overrides  # noqa: E402
 
 POINT = re.compile(r"p([48])x([1-9])d([48])x([1-9])c([1-9][0-9]*)[a-z]*")
+# A pool runs m identical TP8 aggregate workers behind one router.
+POOL = re.compile(r"a8x([2-9])c([1-9][0-9]*)[a-z]*")
 ROLES = ("prefill", "decode")
 ROUTER_PORT = 8000
 WORKER_PORT = 30000
@@ -101,6 +103,22 @@ ROUTER_ARGV = [
     "--shutdown-drain-secs",
     "0",
 ]
+# Scheduling limits a pool may set on its aggregate template.
+POOL_ARGS = {
+    "cuda-graph-max-bs-decode",
+    "max-running-requests",
+    "prefill-decode-interval",
+    "prefill-decode-interval-min-bs",
+}
+# Stock session affinity on the conversation header AgentX sends with every turn. A session stays
+# on its worker: the idle timeout outlasts the job and the pressure guard would move a session to a
+# worker without its context.
+POOL_ROUTER = {
+    "policy": "session_aware",
+    "session-id-header": "x-correlation-id",
+    "session-idle-secs": 14400,
+    "disable-pressure-guard": True,
+}
 
 
 def overlay(base: dict[str, Any], change: dict[str, Any] | None) -> dict[str, Any]:
@@ -235,6 +253,21 @@ def client_env(
     return env
 
 
+def apply_acceptance(recipe: dict[str, Any], env: dict[str, str]) -> None:
+    """Pin the golden acceptance of the DSpark block in every role, as the recipe builder does."""
+    roles = recipe["roles"]
+    overrides = build_overrides(recipe, "sglang", env)
+    check(
+        overrides[::2] == ["--set"] * len(roles) * len(SGLANG_VARIABLES),
+        "golden AL override missing",
+    )
+    for pair in overrides[1::2]:
+        name, value = pair.split("=", 1)
+        role, key = re.fullmatch(r"roles\.(prefill|decode|agg)\.env\.(\w+)", name).groups()
+        check(key in SGLANG_VARIABLES and key not in roles[role]["env"], "unexpected acceptance")
+        roles[role]["env"][key] = json.loads(value)
+
+
 def resolve_pd(
     ix: Path, point: str, spec: dict[str, Any], points: dict[str, Any], revision: str
 ) -> dict[str, Any]:
@@ -268,13 +301,7 @@ def resolve_pd(
     env = client_env(bases["decode"]["client_env"], layout, conc, pool)
     gpus = sum(layout[name]["tp"] * layout[name]["workers"] for name in ROLES)
     check(_gpu_shape(env)[1] == gpus, "physical GPU count")
-    overrides = build_overrides(recipe, "sglang", env)
-    check(overrides[::2] == ["--set"] * 2 * len(SGLANG_VARIABLES), "golden AL override missing")
-    for pair in overrides[1::2]:
-        name, value = pair.split("=", 1)
-        role, key = re.fullmatch(r"roles\.(prefill|decode)\.env\.(\w+)", name).groups()
-        check(key in SGLANG_VARIABLES and key not in roles[role]["env"], "unexpected acceptance")
-        roles[role]["env"][key] = json.loads(value)
+    apply_acceptance(recipe, env)
     size_decode_gathers(roles["decode"])
     dedicated = spec.get("client", {}).get("dedicated", False)
     check(type(dedicated) is bool, "client.dedicated must be true or false")
@@ -314,6 +341,133 @@ def resolve_pd(
     )
 
 
+def pool_role(
+    ix: Path, spec: dict[str, Any], points: dict[str, Any], revision: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    check(set(spec) <= {"template", "args"}, "unknown agg key")
+    check(set(spec.get("args", {})) <= POOL_ARGS, "unsupported agg serving argument")
+    template = spec["template"]
+    base = resolve(ix, template, points[template], revision)
+    check(base["physical_gpus"] == 8, f"agg template {template} is not TP8")
+    role = copy.deepcopy(base["official"]["roles"]["agg"])
+    for key in SGLANG_VARIABLES:
+        role["env"].pop(key)
+    role["args"] = overlay(role["args"], spec.get("args"))
+    args = role["args"]
+    rows, graphs = args["max-running-requests"], args.get("cuda-graph-max-bs-decode")
+    check(
+        type(rows) is int
+        and rows > 0
+        and (graphs is None or (type(graphs) is int and graphs >= rows))
+        and args.get("cuda-graph-bs-decode", [graphs])[-1] == graphs,
+        "decode graphs must end at their limit and cover the running-request cap",
+    )
+    for key in ("prefill-decode-interval", "prefill-decode-interval-min-bs"):
+        check(type(args.get(key, 0)) is int and args.get(key, 0) >= 0, f"invalid {key}")
+    check_precision("agg", role)
+    return role, base
+
+
+def pool_router_argv(router: dict[str, Any]) -> list[str]:
+    check(router == POOL_ROUTER, "the pool router must use stock conversation affinity")
+    return [
+        *ROUTER_ARGV,
+        "--policy",
+        router["policy"],
+        "--session-id-header",
+        router["session-id-header"],
+        "--session-idle-secs",
+        str(router["session-idle-secs"]),
+        "--disable-pressure-guard",
+    ]
+
+
+def pool_client_env(
+    base: dict[str, str], layout: dict[str, dict[str, int]], conc: int, pool: int
+) -> dict[str, str]:
+    """The template's client environment counting every pool worker. The official shape lists
+    two-host aggregate workers in the PREFILL_* fields with no decode workers."""
+    env = {k: v for k, v in base.items() if k not in ("RECIPE_FINGERPRINT", "KV_OFFLOAD_DRAM_SIZE")}
+    check(
+        (env["IS_MULTINODE"], env["DISAGG"], env["PREFILL_NUM_WORKERS"], env["DECODE_NUM_WORKERS"])
+        == ("1", "false", "1", "0")
+        and env["PREFILL_TP"] == env["PREFILL_EP"] == env["PREFILL_GPUS_PER_WORKER"] == "8",
+        "aggregate template shape",
+    )
+    check((env["KV_OFFLOADING"] == "dram") == bool(pool), "DRAM offload declaration")
+    env.update(
+        CONC=str(conc), CONC_LIST=str(conc), PREFILL_NUM_WORKERS=str(layout["agg"]["workers"])
+    )
+    if pool:
+        env["KV_OFFLOAD_DRAM_SIZE"] = f"{pool}GB"
+    return env
+
+
+def resolve_pool(
+    ix: Path, point: str, spec: dict[str, Any], points: dict[str, Any], revision: str
+) -> dict[str, Any]:
+    match = POOL.fullmatch(point)
+    if match is None:
+        raise ValueError(point)
+    workers, conc = map(int, match.groups())
+    check(set(spec) == {"agg", "router"}, "a pool point needs agg and router keys only")
+    layout = {"agg": dict(tp=8, workers=workers, nodes=2)}
+    role, base = pool_role(ix, spec["agg"], points, revision)
+    router_argv = pool_router_argv(spec["router"])
+    recipe = copy.deepcopy(base["official"])
+    recipe["roles"] = {"agg": role}
+    # The pool layout places the client on a serving host.
+    recipe["benchmark"].pop("placement", None)
+    pool = hicache_pool_gb(recipe["roles"], layout)
+    bench = recipe["benchmark"]["env"]
+    bench.pop("KV_OFFLOAD_DRAM_SIZE", None)
+    if pool:
+        bench["KV_OFFLOAD_DRAM_SIZE"] = f"{pool}GB"
+    env = pool_client_env(base["client_env"], layout, conc, pool)
+    gpus = 8 * workers
+    check(_gpu_shape(env)[1] == gpus, "physical GPU count")
+    apply_acceptance(recipe, env)
+    size_decode_gathers(role)
+    cli_env = dict(
+        env,
+        TOKENIZER="/path/to/Ergo",
+        SRT_FRONTEND_HOST="ROUTER",
+        SRT_FRONTEND_PORT=str(ROUTER_PORT),
+        SRT_AGG_ENDPOINTS=",".join(f"AGG{i}:{WORKER_PORT}" for i in range(workers)),
+    )
+    cli = replay_argv(ReplayConfig.from_env(cli_env, Path("/output")), "agentx")
+    env["RECIPE_FINGERPRINT"] = fingerprint(recipe, env)
+    return dict(
+        key=point,
+        ergo_mode="agentx",
+        ergo_build=1,
+        golden_acceptance_length=role["env"]["SGLANG_SIMULATE_ACC_LEN"],
+        point=spec,
+        templates={"agg": base["key"]},
+        layout=layout,
+        official=recipe,
+        client_env=env,
+        example_argv=cli,
+        physical_gpus=gpus,
+        nodes=2 * workers,
+        dedicated_client=False,
+        router_argv=router_argv,
+        router_port=ROUTER_PORT,
+        worker_port=WORKER_PORT,
+        source_sha256={"agg": base["source_sha256"]},
+        infx_revision=revision,
+    )
+
+
+def resolve_point(
+    ix: Path, point: str, spec: dict[str, Any], points: dict[str, Any], revision: str
+) -> dict[str, Any]:
+    """Render a prefill/decode point or an aggregate pool point of pd/points.yaml."""
+    if POOL.fullmatch(point):
+        return resolve_pool(ix, point, spec, points, revision)
+    return resolve_pd(ix, point, spec, points, revision)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path, help="InferenceX checkout")
@@ -326,7 +480,7 @@ def main() -> None:
     here = Path(__file__).resolve().parent
     points = yaml.safe_load((here.parent / "points.yaml").read_text())
     specs = yaml.safe_load((here / "points.yaml").read_text())
-    cfg = resolve_pd(ns.root / "inferencex-e2e", ns.point, specs[ns.point], points, revision)
+    cfg = resolve_point(ns.root / "inferencex-e2e", ns.point, specs[ns.point], points, revision)
     ns.output.write_text(json.dumps(cfg, indent=2) + "\n")
 
 

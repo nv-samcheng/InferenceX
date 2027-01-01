@@ -153,3 +153,14 @@ p8x1d8x1c176pol:
       SGLANG_HICACHE_SWA_HOST_RATIO: null
       SGLANG_OPT_ERGO_SP_PREFILL_GRAPH: null
       SGLANG_ERGO_SP_REPLICATED_SHARED: null
+a8x3c43capfive:
+  agg:
+    template: tp8c24lowbsixwidecolo
+    args:
+      max-running-requests: 5
+      cuda-graph-max-bs-decode: 5
+  router:
+    policy: session_aware
+    session-id-header: x-correlation-id
+    session-idle-secs: 14400
+    disable-pressure-guard: true

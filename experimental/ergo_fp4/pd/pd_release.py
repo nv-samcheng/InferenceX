@@ -17,8 +17,8 @@ ROOT = RECIPE.parents[1]
 sys.path.insert(0, str(RECIPE))
 
 from pack_server import load_pins  # noqa: E402
-from pd_layout import ROLES, role_reference  # noqa: E402
-from pd_render import POINT, resolve_pd  # noqa: E402
+from pd_layout import role_reference  # noqa: E402
+from pd_render import POINT, POOL, resolve_point  # noqa: E402
 from prepare_release import digest, git, read_checksums  # noqa: E402
 
 PD_FILES = (
@@ -43,7 +43,7 @@ PINNED_FLAGS = {
 def prepare(
     point: str, mode: str, source: Path, client: Path, traces: Path, destination: Path
 ) -> None:
-    if not POINT.fullmatch(point):
+    if not (POINT.fullmatch(point) or POOL.fullmatch(point)):
         raise ValueError(f"unknown point {point}")
     revision = git("rev-parse", "HEAD")
     if git("status", "--porcelain", "--untracked-files=normal"):
@@ -67,7 +67,7 @@ def prepare(
     read_checksums(traces, {"weka-processed.tar", "weka-resolved.tar"})
     points = yaml.safe_load((RECIPE / "points.yaml").read_text())
     specs = yaml.safe_load((HERE / "points.yaml").read_text())
-    config = resolve_pd(ROOT / "inferencex-e2e", point, specs[point], points, revision)
+    config = resolve_point(ROOT / "inferencex-e2e", point, specs[point], points, revision)
     with tarfile.open(source / "sglang.tar.gz") as tar:
         member = tar.extractfile("python/sglang/srt/environ.py")
         if member is None:
@@ -84,7 +84,7 @@ def prepare(
     release.mkdir(mode=0o700, parents=True)
     (release / "reference").mkdir()
     (release / "reference" / f"{key}.json").write_text(json.dumps(config, indent=2) + "\n")
-    for role in ROLES:
+    for role in config["layout"]:
         derived = role_reference(config, role)
         (release / "reference" / f"{derived['key']}.json").write_text(
             json.dumps(derived, indent=2) + "\n"

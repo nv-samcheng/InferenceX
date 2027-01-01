@@ -122,9 +122,11 @@ def check_result(root: Path, target: Json, prompt_count: int) -> Json:
             for name in totals:
                 totals[name] += families.get(name, {"delta": 0.0})["delta"]
     require(totals["num_requests"] == count, f"decode requests {totals['num_requests']} != {count}")
-    require(prefill_requests == count, f"prefill requests {prefill_requests} != {count}")
+    # A pool has no prefill-only workers: each aggregate worker prefills and decodes.
+    if prefill:
+        require(prefill_requests == count, f"prefill requests {prefill_requests} != {count}")
     # SGLang PD decode commits the prefill-sampled first token into output_ids, so decode
-    # generation counts every completion token the client received.
+    # generation, like aggregate generation, counts every completion token the client received.
     require(
         totals["generation_tokens"] == usage,
         f"decode generation tokens {totals['generation_tokens']} != client usage {usage}",

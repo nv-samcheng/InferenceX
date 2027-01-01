@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 GPUS_PER_HOST = 4
-ROLES = ("prefill", "decode")
 
 
 def require(ok: bool, detail: object) -> None:
@@ -52,7 +51,7 @@ def role_reference(config: dict[str, Any], role: str) -> dict[str, Any]:
 def check_release(release: Path, point: str) -> list[object]:
     """Verify the PD reference against its role references and return the batch shape."""
     config = json.loads((release / "reference" / f"{point}.json").read_text())
-    for role in ROLES:
+    for role in config["layout"]:
         derived = json.loads((release / "reference" / f"{point}-{role}.json").read_text())
         require(derived == role_reference(config, role), f"{role} reference differs")
     source = json.loads((release / "server-source" / "manifest.json").read_text())
@@ -67,7 +66,7 @@ def check_release(release: Path, point: str) -> list[object]:
         and env["AIPERF_EXPERIMENTAL_FAST"] == "0",
         "release",
     )
-    servers = sum(config["layout"][r]["nodes"] * config["layout"][r]["workers"] for r in ROLES)
+    servers = sum(shape["nodes"] * shape["workers"] for shape in config["layout"].values())
     return [config["nodes"], servers, config["ergo_mode"], config["ergo_build"]]
 
 
@@ -76,14 +75,13 @@ def assign(
     hosts: list[str],
     resolve: Callable[[str], str] = socket.gethostbyname,
 ) -> dict[str, Any]:
-    """Prefill workers take the first hosts and decode workers follow. A dedicated client host
-    comes last. Otherwise the client shares a decode rank host without head services, or the
-    first prefill host when the decode worker has one host."""
+    """Workers take hosts in layout order: prefill before decode, or the pool's aggregate
+    workers. A dedicated client host comes last. Otherwise the client shares the last worker's
+    rank host without head services, or the first host when that worker has one host."""
     require(len(hosts) == reference["nodes"] == len(set(hosts)), "host count")
     workers = []
     cursor = 0
-    for role in ROLES:
-        shape = reference["layout"][role]
+    for role, shape in reference["layout"].items():
         require(shape["nodes"] * GPUS_PER_HOST == shape["tp"], f"{role} TP must fill whole hosts")
         for index in range(shape["workers"]):
             nodes = hosts[cursor : cursor + shape["nodes"]]
@@ -127,8 +125,14 @@ def fields(line: str) -> dict[str, str]:
     return dict(t.split("=", 1) for t in line.split() if "=" in t)
 
 
+def time_limit(reference: dict[str, Any]) -> str:
+    """A timed pool keeps the aggregate limit; other releases run four hours."""
+    timed_pool = list(reference["layout"]) == ["agg"] and reference["ergo_mode"] == "agentx"
+    return "02:15:00" if timed_pool else "04:00:00"
+
+
 def place(run: Path) -> dict[str, Any]:
-    """Check the allocation against the reference and record the PD layout."""
+    """Check the allocation against the reference and record the worker layout."""
     env = os.environ
     reference = json.loads((run / "reference.json").read_text())
     hosts = (run / "nodes.txt").read_text().splitlines()
@@ -142,7 +146,7 @@ def place(run: Path) -> dict[str, Any]:
         Partition="batch",
         QOS="normal",
         NumNodes=str(len(hosts)),
-        TimeLimit="04:00:00",
+        TimeLimit=time_limit(reference),
     ).items():
         require(job.get(key) == value, (key, job.get(key), value))
     require(job["UserId"].split("(")[0] == env["EXPECTED_USER"], "ownership")

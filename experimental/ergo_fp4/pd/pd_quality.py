@@ -58,18 +58,21 @@ def plan(run: Path) -> Json:
         )
         workers[worker["name"]] = {"role": worker["role"], **target}
     roles = {worker["role"] for worker in layout["workers"]}
-    require(roles == {"prefill", "decode"}, "prefill and decode workers required")
+    pooled = roles == {"agg"}
+    require(pooled or roles == {"prefill", "decode"}, "prefill and decode workers, or a pool")
     gates = {json.dumps({k: t[k] for k in SHARED}, sort_keys=True) for t in workers.values()}
     require(len(gates) == 1, "roles disagree on the acceptance gate or eval settings")
     gate = json.loads(gates.pop())
     require(gate["concurrency"] == int(env["CONC"]), "role and point concurrency differ")
     prefill = [w for w in layout["workers"] if w["role"] == "prefill"]
-    decode = [w for w in layout["workers"] if w["role"] == "decode"]
-    tp = prefill[0]["tp"]
-    # infx/bench/eval/meta.py records a disaggregated eval's tp/ep from PREFILL_TP/PREFILL_EP.
+    # Pool workers generate and verify drafts like decode workers.
+    decode = [w for w in layout["workers"] if w["role"] in ("decode", "agg")]
+    tp = layout["workers"][0]["tp"]
+    # infx/bench/eval/meta.py records a multi-host eval's tp/ep from PREFILL_TP/PREFILL_EP.
     require(
-        env["DISAGG"] == "true" and int(env["PREFILL_TP"]) == int(env["PREFILL_EP"]) == tp,
-        "disaggregated eval topology",
+        env["DISAGG"] == ("false" if pooled else "true")
+        and int(env["PREFILL_TP"]) == int(env["PREFILL_EP"]) == tp,
+        "multi-host eval topology",
     )
 
     def metrics(worker: Json) -> str:

@@ -23,6 +23,29 @@ prefill with a TP8 decode needs the Ergo direct sender in the pinned SGLang
 `SGLANG_OPT_ERGO_PD_PACK`, `SGLANG_OPT_ERGO_CTX_FA4` or `SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION` when
 the pinned SGLang does not define it.
 
+## Aggregate pools
+
+A point `a8x<m>c<C>` runs `m` identical TP8 aggregate workers behind the same router, with AgentX
+concurrency `C` over the pool. Its `agg` entry names a TP8 template in
+[../points.yaml](../points.yaml) and may change only the running-request cap, the decode graph limit
+and the prefill-decode interval with its minimum batch. The cap bounds each worker's decode batch;
+requests beyond it wait in that worker's queue. Its `router` entry must select the router's stock
+session affinity on the `X-Correlation-ID` header, which AgentX sends with every turn of a
+conversation. Each conversation then stays on one worker and reuses that worker's radix and host
+caches. The idle timeout outlasts the job and the pressure guard is off, because a moved
+conversation would prefill its whole context again on another worker. `a8x3c43capfive` runs three
+workers of `tp8c24lowbsixwidecolo` at a cap of five running requests, with decode graphs up to five,
+for the concurrency-8 row.
+
+Workers take consecutive host pairs. The router runs on the first worker's head host and the
+client shares the last worker's second host. Throughput per GPU counts every worker GPU. The
+official shape lists the workers as `PREFILL_NUM_WORKERS` two-host aggregate workers with no decode
+workers, the declared DRAM offload covers every worker rank, and the scored KV capacity comes from
+the first worker. A timed pool release keeps the aggregate time limit of 02:15:00; its native
+release and every prefill/decode release use 04:00:00.
+
+## Worker references
+
 Every worker rank runs the recipe's [server.sh](../server.sh) and [server.py](../server.py)
 unchanged against `reference/<key>-<role>.json`. [pd_layout.py](pd_layout.py) derives that
 reference from `reference/<key>.json` with the same role arguments and environment and a recipe
@@ -91,9 +114,8 @@ Keep each printed manifest digest as the `PIN` of its key.
 ## Submit
 
 The allocation has `nodes` hosts from the reference in one NVL72 segment. Use the site's lease
-manager with the same arguments where one is required. Keep `--time=04:00:00`:
-[pd_layout.py](pd_layout.py) checks the job's time limit and stops the batch at placement
-otherwise.
+manager with the same arguments where one is required. Keep the time limit of the block:
+[pd_layout.py](pd_layout.py) checks it and stops the batch at placement otherwise.
 
 ```bash
 set -eo pipefail
@@ -101,7 +123,9 @@ umask 077
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars R POINT GEN PIN EXPECTED_ACCOUNT JOB_PREFIX
 release="$R/scripts/$GEN/$POINT"
-[[ $POINT =~ ^p[48]x[1-9]d[48]x[1-9]c[1-9][0-9]*[a-z]*(final|quality)$ && $GEN =~ ^g[1-9][0-9]*$ ]]
+[[ $POINT =~ ^(p[48]x[1-9]d[48]x[1-9]|a8x[2-9])c[1-9][0-9]*[a-z]*(final|quality)$ ]]
+[[ $GEN =~ ^g[1-9][0-9]*$ ]]
+LIMIT=$([[ $POINT == a* && $POINT == *final ]] && echo 02:15:00 || echo 04:00:00)
 [[ $R =~ ^/[a-zA-Z0-9_./-]+$ && $PIN =~ ^[0-9a-f]{64}$ ]]
 (cd "$release" && printf '%s  SHA256SUMS\n' "$PIN" | sha256sum -c - && sha256sum --quiet -c SHA256SUMS)
 N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"])' \
@@ -109,7 +133,7 @@ N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes
 [[ $N =~ ^[1-9]$ ]]
 sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos=normal \
     --job-name="$JOB_PREFIX-$POINT-$GEN" --nodes="$N" --segment="$N" \
-    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time=04:00:00 --no-requeue \
+    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time="$LIMIT" --no-requeue \
     --signal=B:TERM@120 --chdir="$R" --output="$R/logs/$POINT-$GEN-%j.log" \
     --wrap="exec bash $release/pd_batch.sh $POINT $GEN $PIN"
 ```

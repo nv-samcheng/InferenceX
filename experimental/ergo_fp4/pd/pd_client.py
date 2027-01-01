@@ -25,8 +25,7 @@ from infx.results.agentic.artifacts import find_server_log_paths
 MODEL_DIR = os.environ["MODEL_DIR"]
 LOADER = "semianalysis_cc_traces_weka_062126"
 HOST_MEMORY_MIB = 920000
-ROLES = ("prefill", "decode")
-POINT = re.compile(r"p[48]x[1-9]d[48]x[1-9]c([1-9][0-9]*)[a-z]*")
+POINT = re.compile(r"(?:p[48]x[1-9]d[48]x[1-9]|a8x[2-9])c([1-9][0-9]*)[a-z]*")
 
 
 def require(ok: bool, msg: str) -> None:
@@ -49,18 +48,26 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def roles(layout: Mapping[str, Any]) -> list[str]:
+    """Worker roles in layout order: prefill and decode, or the pool's agg."""
+    return list(dict.fromkeys(w["role"] for w in layout["workers"]))
+
+
 def endpoints(layout: Mapping[str, Any], role: str) -> list[str]:
     return [f"{w['ips'][0]}:{w['port']}" for w in layout["workers"] if w["role"] == role]
 
 
 def endpoint_env(layout: Mapping[str, Any]) -> dict[str, str]:
     router = layout["router"]
-    return dict(
-        SRT_FRONTEND_HOST=router["ip"],
-        SRT_FRONTEND_PORT=str(router["port"]),
-        SRT_PREFILL_ENDPOINTS=",".join(endpoints(layout, "prefill")),
-        SRT_DECODE_ENDPOINTS=",".join(endpoints(layout, "decode")),
-    )
+    env = dict(SRT_FRONTEND_HOST=router["ip"], SRT_FRONTEND_PORT=str(router["port"]))
+    if roles(layout) == ["agg"]:
+        env["SRT_AGG_ENDPOINTS"] = ",".join(endpoints(layout, "agg"))
+    else:
+        env.update(
+            SRT_PREFILL_ENDPOINTS=",".join(endpoints(layout, "prefill")),
+            SRT_DECODE_ENDPOINTS=",".join(endpoints(layout, "decode")),
+        )
+    return env
 
 
 def pinned_argv(
@@ -69,7 +76,7 @@ def pinned_argv(
     """The rendered command with its router and worker placeholders bound to this layout."""
     router = layout["router"]
     urls = {f"http://ROUTER:{router['port']}": f"http://{router['ip']}:{router['port']}"}
-    for role in ROLES:
+    for role in roles(layout):
         for i, endpoint in enumerate(endpoints(layout, role)):
             placeholder = f"http://{role.upper()}{i}:{cfg['worker_port']}/metrics"
             urls[placeholder] = f"http://{endpoint}/metrics"
@@ -91,18 +98,25 @@ def plan_for(
 ) -> tuple[run.Plan, dict[str, str], list[str]]:
     require(cfg["key"] == point and cfg["ergo_mode"] == "agentx", "point mismatch")
     env = {**base, **cfg["client_env"], **cfg["official"]["benchmark"]["env"]}
-    require(env["IS_MULTINODE"] in ("1", "true") and env["DISAGG"] == "true", "invalid topology")
+    pooled = roles(layout) == ["agg"]
+    require(
+        env["IS_MULTINODE"] in ("1", "true") and env["DISAGG"] == ("false" if pooled else "true"),
+        "invalid topology",
+    )
     hosts = {
-        role: sum(len(w["nodes"]) for w in layout["workers"] if w["role"] == role) for role in ROLES
+        role: sum(len(w["nodes"]) for w in layout["workers"] if w["role"] == role)
+        for role in roles(layout)
     }
+    memory = dict(INFERENCEX_WORKER_MEMORY_MIB=str(HOST_MEMORY_MIB * sum(hosts.values())))
+    if not pooled:
+        memory["INFERENCEX_DECODE_MEMORY_MIB"] = str(HOST_MEMORY_MIB * hosts["decode"])
     env.update(
         endpoint_env(layout),
         IS_MULTINODE="true",
         RESULT_DIR=str(result),
         AGENTIC_OUTPUT_DIR=str(result),
         RESULT_FILENAME=point,
-        INFERENCEX_WORKER_MEMORY_MIB=str(HOST_MEMORY_MIB * sum(hosts.values())),
-        INFERENCEX_DECODE_MEMORY_MIB=str(HOST_MEMORY_MIB * hosts["decode"]),
+        **memory,
         TOKENIZER=MODEL_DIR,
         AIPERF_RUNTIME_DIR=str(runtime.root),
         AIPERF_FAILED_REQUEST_THRESHOLD="0.10",
@@ -194,8 +208,13 @@ def main(mode: str) -> int:
         reference_sha256=digest(source),
         layout_sha256=digest(root / "layout.json"),
         physical_gpus=cfg["physical_gpus"],
-        role_gpus={r: sum(w["tp"] for w in layout["workers"] if w["role"] == r) for r in ROLES},
-        recipe_fingerprint_source="SHA-256 of the PD SRT configuration and benchmark environment",
+        role_gpus={
+            r: sum(w["tp"] for w in layout["workers"] if w["role"] == r) for r in roles(layout)
+        },
+        recipe_fingerprint_source=(
+            f"SHA-256 of the {'pool' if roles(layout) == ['agg'] else 'PD'} SRT configuration"
+            " and benchmark environment"
+        ),
         infx_revision=cfg["infx_revision"],
         argv=argv,
         power_contract=plan.power,
@@ -233,12 +252,13 @@ def main(mode: str) -> int:
     meta["cpus_allowed"] = sorted(os.sched_getaffinity(0))
     require(serving(root, layout), "server unavailable")
     plan.result_dir.mkdir()
-    # KV capacity in the score comes from the decode head, which holds the served context.
-    decode = next(w["name"] for w in layout["workers"] if w["role"] == "decode")
-    (plan.result_dir / "server.log").symlink_to(f"../../{decode}/server.log")
+    # KV capacity in the score comes from the decode head, which holds the served context, or
+    # from the first pool worker, as every pool worker serves the same recipe.
+    scored = next(w["name"] for w in layout["workers"] if w["role"] in ("decode", "agg"))
+    (plan.result_dir / "server.log").symlink_to(f"../../{scored}/server.log")
     require(
         [p.resolve() for p in find_server_log_paths(plan.result_dir)]
-        == [(root / decode / "server.log").resolve()],
+        == [(root / scored / "server.log").resolve()],
         "ambiguous scoring logs",
     )
     (plan.result_dir / "benchmark_command.txt").write_text(shlex.join(argv) + "\n")
