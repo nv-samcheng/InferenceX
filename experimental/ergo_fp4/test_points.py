@@ -122,6 +122,29 @@ class RecipeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     resolve(IX, point, patch, "0" * 40)
 
+    def test_sp_threshold_keeps_replicated_rows_below_boundary(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c64spgrepcolo"
+        name = "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS"
+        control = resolve(IX, key, points[key], "0" * 40)
+        for minimum in (513, 1025, 2048):
+            with self.subTest(minimum=minimum):
+                option = copy.deepcopy(points[key])
+                option["env"][name] = str(minimum)
+                trial = resolve(IX, key, option, "0" * 40)
+                self.assertEqual(trial["example_argv"], control["example_argv"])
+                env = trial["official"]["roles"]["agg"]["env"]
+                self.assertEqual(env.pop(name), str(minimum))
+                self.assertEqual(trial["official"], control["official"])
+                option["args"]["cuda-graph-bs-prefill"].remove(minimum - 1)
+                with self.assertRaises(ValueError):
+                    resolve(IX, key, option, "0" * 40)
+        for point, minimum in ((key, "512"), (key, "0"), ("tp8c4pe", "513")):
+            option = copy.deepcopy(points[point])
+            option["env"][name] = minimum
+            with self.assertRaises(ValueError):
+                resolve(IX, point, option, "0" * 40)
+
     def test_colocated_client(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         dedicated = resolve(IX, "tp8c64spgrep", points["tp8c64spgrep"], "0" * 40)

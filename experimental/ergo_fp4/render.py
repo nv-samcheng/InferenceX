@@ -69,6 +69,7 @@ FEATURES = {
 ENV = {
     *PE8,
     *FEATURES,
+    "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS",
     "SGLANG_ERGO_SP_REPLICATED_SHARED",
     "SGLANG_HICACHE_SWA_HOST_RATIO",
     "SGLANG_OPT_BQV_VERIFY",
@@ -92,6 +93,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     """Check the combinations used by the opt-in two-host recipes."""
     args, env = role["args"], role["env"]
     buckets = args.get("cuda-graph-bs-prefill")
+    sp_min = env.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048")
     if "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch:
         check(
             tp == 8
@@ -100,7 +102,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and args.get("disable-prefill-cuda-graph") is False
             and args.get("cuda-graph-backend-prefill") == "breakable"
             and env.get("SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL") == "1"
-            and env.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048") == "2048"
+            and sp_min in ("513", "1025", "2048")
             and "SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS" not in env,
             "SP graph requires the TP8 sequence-parallel prefill recipe",
         )
@@ -108,6 +110,8 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             isinstance(buckets, list)
             and all(type(b) is int and b > 0 for b in buckets)
             and buckets == sorted(set(buckets))
+            # Keep all live counts below the threshold in replicated buckets.
+            and int(sp_min) - 1 in buckets
             and 2047 in buckets
             and 2048 in buckets
             and buckets[-1] == args.get("cuda-graph-max-bs-prefill") == 6144,
@@ -117,6 +121,10 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             check(4095 in buckets, "SP graph needs a bucket just below peer exchange")
     else:
         check("cuda-graph-bs-prefill" not in args, "explicit buckets require SP graph")
+        check(
+            "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS" not in patch,
+            "custom SP threshold requires an SP graph",
+        )
     decode = args.get("cuda-graph-bs-decode")
     if decode is not None:
         check(
