@@ -97,6 +97,20 @@ class PoolTest(unittest.TestCase):
             POINTS[template]["args"]["max-running-requests"],
         )
 
+    def test_lower_concurrency_cap_six_point(self) -> None:
+        key = "a8x3c40capsix"
+        cfg = resolve_point(IX, key, SPECS[key], POINTS, "0" * 40)
+        self.assertEqual((cfg["client_env"]["CONC"], cfg["physical_gpus"]), ("40", 24))
+        args = cfg["official"]["roles"]["agg"]["args"]
+        self.assertEqual((args["max-running-requests"], args["cuda-graph-max-bs-decode"]), (6, 6))
+        cap5 = json.loads(json.dumps(render()["official"]))
+        cap6 = json.loads(json.dumps(cfg["official"]))
+        for recipe in (cap5, cap6):
+            for name in ("max-running-requests", "cuda-graph-max-bs-decode"):
+                recipe["roles"]["agg"]["args"].pop(name)
+        self.assertEqual(cap5, cap6)
+        self.assertEqual(cfg["router_argv"], self.config["router_argv"])
+
     def test_router_argv(self) -> None:
         argv = self.config["router_argv"]
         self.assertEqual(

@@ -36,7 +36,9 @@ caches. The router's default routing keeps a conversation on its worker while th
 admissible, and a pool sets no admission limit, because a moved conversation would prefill its whole
 context again on another worker. The idle timeout outlasts the job. `a8x3c43capfive` runs three
 workers of `tp8c24lowbsixwidecolo` at a cap of five running requests, with decode graphs up to five,
-for the concurrency-8 row.
+for the concurrency-8 row. `a8x3c40capsix` runs the same workers at concurrency 40 with six running
+requests and decode graphs up to six, which trades a little interactivity for a shorter first-token
+tail.
 
 Workers take consecutive host pairs. The router runs on the first worker's head host and the
 client shares the last worker's second host. Throughput per GPU counts every worker GPU. The
