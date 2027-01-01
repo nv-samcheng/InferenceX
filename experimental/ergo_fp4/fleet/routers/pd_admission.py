@@ -1,29 +1,35 @@
-"""Least-loaded PD router with a global decode admission queue. Stdlib only.
+"""Least-loaded PD router with a global decode admission queue. Stdlib only (Python >= 3.8).
 
-Usage: FLEET_RUN=RUN python3 pd_admission.py PARAMS_JSON
+Usage: FLEET_RUN=RUN python3 ROUTER.py PARAMS_JSON
 
 Each generation request gets one bootstrap room and is sent to a prefill worker and a decode
 worker, as sgl-router does. The decode worker is the least loaded one in the whole fleet, and
 the decode leg may wait in a global queue.
 
-Policy (router.params in fleet.yaml):
+Policy (config router.params):
   bind      early  hold the request until a decode slot is granted, then send both legs
             mixed  send the prefill leg at once; send the decode leg when a slot is granted
             late   as mixed, but queue for decode only after prefill reports completion
-                   (UDP datagram "<room>" to {ROUTER_NOTIFY} from the prefill scheduler), or after `late_max` s
-            mixed and late need --optimistic-prefill-attempts > 0 on prefill.
+                   (UDP datagram "<room>" from the patched prefill scheduler), or after `late_max` s
+            defer  as mixed when a worker below `soft` is free on arrival, otherwise as late
+            mixed, late and defer need --optimistic-prefill-attempts > 0 on prefill.
   cap       max requests in flight per decode worker
   soft      prefer workers below this load (default cap)
   deadline  seconds after arrival before a request may exceed `soft` (up to cap)
   over      least | pack   choice among workers between soft and cap
   budget    share of requests allowed to miss `gate`; such requests keep waiting for a worker
             below `soft`, up to `holdmax` seconds after arrival
+  release   held requests wait for a worker below this load (default soft)
+  late_hold >0: a request whose prefill finished later than late_hold*gate is held like a victim
+  pending   count held or already late requests as misses from the grant onward
+  fleet     >0: allow one more than `soft` per worker while fewer than `fleet` requests are in flight
+  tighten   >0: allow one more than `soft` unless more than this share of completed responses had
+            an inter-token latency above `itl_gate` seconds
   gate      TTFT target in seconds used to count misses
   prior     pseudo-count added to the request total for the budget
-  affinity  break load ties in favor of the session's previous decode worker
 
-Decisions use arrival time, queue state and in-flight counts only. The client's output limit
-is never read. Completed one-token responses are left out
+Decisions use arrival time, queue state and in-flight counts only. The output limit is read
+only when one_token_bypass is set (off by default). Completed one-token responses are left out
 of the budget accounting. Non-streaming responses reveal no first-token time, so they are counted
 when the prefill leg and the decode grant are both done, and a held request counts as a miss.
 """
@@ -53,7 +59,8 @@ HOP = {b"connection", b"keep-alive", b"proxy-connection", b"transfer-encoding", 
        b"host", b"expect", b"te", b"upgrade", b"accept-encoding"}
 FWD = {b"authorization", b"x-request-id", b"x-correlation-id", b"traceparent", b"tracestate"}
 DEFAULTS = dict(bind="early", cap=64, soft=None, deadline=0.0, over="least", budget=0.0, gate=0.5,
-                prior=150, holdmax=20.0, late_max=30.0, affinity=True)
+                prior=150, holdmax=20.0, workers=0, late_max=30.0, one_token_bypass=False, affinity=True,
+                release=None, late_hold=0.0, pending=False, fleet=0, tighten=0.0, itl_gate=0.00247)
 now = time.monotonic
 
 
@@ -62,15 +69,15 @@ def log(*a):
 
 
 class Req:
-    __slots__ = ("id", "rid", "room", "arrival", "wall", "session", "nbytes", "p", "d", "fut",
+    __slots__ = ("id", "rid", "room", "arrival", "wall", "session", "nbytes", "one", "p", "d", "fut",
                  "queued", "dispatched", "prefilled", "pdone", "first", "done", "held", "usage", "load",
-                 "qn", "ptask", "sent", "counted", "pol", "stream")
+                 "qn", "ptask", "sent", "counted", "pol", "stream", "pend")
 
 
 class Worker:
     def __init__(self, idx, w):
         self.idx, self.host, self.port = idx, w["head_ip"], int(w["port"])
-        self.boot = 8998
+        self.boot = w.get("bootstrap_port")
         self.name = w.get("name", str(idx))
         self.inflight = 0
         self.served = 0
@@ -178,6 +185,14 @@ def splice(body, fields):
     return body[:end] + (b"" if empty else b",") + inner + b"}"
 
 
+def wants_one(d):
+    sp = d.get("sampling_params")
+    for src, k in ((d, "max_completion_tokens"), (d, "max_tokens"), (sp, "max_new_tokens")):
+        if isinstance(src, dict) and isinstance(src.get(k), int):
+            return src[k] <= 1
+    return False
+
+
 # ---------------------------------------------------------------- admission policy
 class Policy:
     def __init__(self, params, nd):
@@ -186,20 +201,31 @@ class Policy:
             raise ValueError(f"unknown params {sorted(unknown)}")
         self.__dict__.update(DEFAULTS)
         self.__dict__.update(params)
-        if self.bind not in ("early", "mixed", "late") or self.over not in ("least", "pack"):
+        if self.bind not in ("early", "mixed", "late", "defer") or self.over not in ("least", "pack"):
             raise ValueError("bad bind/over")
         self.soft = min(self.soft or self.cap, self.cap)
-        self.n = nd
+        self.n = min(self.workers or nd, nd)
         self.total = 0   # requests seen (minus completed one-token responses)
         self.miss = 0    # requests whose TTFT exceeded gate
+        self.pend = 0    # granted requests expected to miss
+        self.idone = self.imiss = 0
+        self.release = min(self.release or self.soft, self.cap)
 
     def can_hold(self, held):
-        return self.budget > 0 and self.miss + held + 1 <= self.budget * (self.total + self.prior)
+        return self.budget > 0 and self.miss + self.pend + held + 1 <= self.budget * (self.total + self.pend + self.prior)
 
-    def pick(self, D, late, home=-1):
+    def limit(self, D):
+        if self.tighten > 0 and self.imiss <= self.tighten * (self.idone + self.prior):
+            return min(self.soft + 1, self.cap)
+        if self.fleet > 0 and sum(w.inflight for w in D[:self.n]) < self.fleet:
+            return min(self.soft + 1, self.cap)
+        return self.soft
+
+    def pick(self, D, late, home=-1, lim=None):
         best = None
+        lim = lim or self.limit(D)
         for w in D[:self.n]:
-            if w.inflight < self.soft and (best is None or w.inflight < best.inflight or (
+            if w.inflight < lim and (best is None or w.inflight < best.inflight or (
                     w.inflight == best.inflight and (w.idx == home or (best.idx != home and w.served < best.served)))):
                 best = w
         if best is not None or not late:
@@ -212,15 +238,23 @@ class Policy:
 
     def schedule(self, t, queue, D, homes):
         """Grant slots in place. Returns (remaining queue, next wake time or None)."""
+        if self.late_hold > 0 and self.budget > 0:
+            for r in queue:
+                if not r.held and r.prefilled is not None and r.prefilled - r.arrival > self.late_hold * self.gate:
+                    r.held = True
         if self.budget > 0 and len(queue) > 1:
             queue = sorted(queue, key=lambda r: (r.held, r.queued))
         held = sum(1 for r in queue if r.held)
         keep, wake, blocked = [], None, False
         for r in queue:
             home = homes.get(r.session, -1) if self.affinity else -1
+            if r.one and self.one_token_bypass:
+                w = min(D[:self.n], key=lambda x: (x.inflight, x.served))
+                self.grant(r, w, t, D, len(queue))
+                continue
             w = None
             if not blocked:
-                w = self.pick(D, False, home)
+                w = self.pick(D, False, home, self.release if r.held else None)
                 if w is None:
                     age = t - r.arrival
                     if r.held:
@@ -247,27 +281,16 @@ class Policy:
                 self.grant(r, w, t, D, len(queue))
         return keep, wake
 
-    @staticmethod
-    def grant(r, w, t, D, qn):
+    def grant(self, r, w, t, D, qn):
+        if self.pending and r.pol is self and (r.held or t - r.arrival > self.gate):
+            r.pend = True
+            self.pend += 1
         r.load = [x.inflight for x in D]
         r.qn = qn
         w.inflight += 1
         w.served += 1
         r.d, r.dispatched = w, t
         r.fut.set_result(w)
-
-
-def check(params, roles, workers):
-    """Reject settings this fleet cannot serve. Called when the release is rendered."""
-    if set(roles) != {"prefill", "decode"}:
-        raise ValueError("pd_admission needs prefill and decode roles")
-    policy = Policy(params, workers["decode"])
-    if policy.bind != "early" and not roles["prefill"]["args"].get("optimistic-prefill-attempts"):
-        raise ValueError("mixed and late binding need optimistic-prefill-attempts on prefill")
-    if policy.bind == "late" and not any(
-        v == "{ROUTER_NOTIFY}" for v in roles["prefill"]["env"].values()
-    ):
-        raise ValueError("late binding needs prefill notices sent to {ROUTER_NOTIFY}")
 
 
 class Notify(asyncio.DatagramProtocol):
@@ -277,14 +300,19 @@ class Notify(asyncio.DatagramProtocol):
     def datagram_received(self, data, addr):
         for tok in data.split():
             try:
-                self.router.prefilled(int(tok))
+                if tok[:1] == b"b":
+                    self.router.prefilled(int(tok[1:]), parked=False)
+                else:
+                    self.router.prefilled(int(tok))
             except ValueError:
                 pass
 
 
 # ---------------------------------------------------------------- router
 class Router:
-    def __init__(self, run, params, layout):
+    def __init__(self, run, cfg, layout):
+        self.run = run
+        self.rcfg = cfg.get("router") or {}
         ws = layout["workers"]
         self.P = [Worker(i, w) for i, w in enumerate(x for x in ws if x["role"] == "prefill")]
         self.D = [Worker(i, w) for i, w in enumerate(x for x in ws if x["role"] == "decode")]
@@ -292,17 +320,31 @@ class Router:
         self.phome, self.dhome = {}, {}
         self.seq = 0
         self.timer = None
-        self.stats = dict(done=0, failed=0, cancelled=0, held=0, notified=0, late_timeout=0)
-        self.jlog = open(run / "router.jsonl", "x", buffering=1 << 16)
+        self.tag = "init"
+        self.stats = dict(done=0, failed=0, cancelled=0, held=0, notified=0, fallback=0, late_timeout=0)
+        self.jlog = open(run / "router.jsonl", "a", buffering=1 << 16)
         self.bg = set()
-        self.pol = Policy(params, len(self.D))
-        log("policy", params)
+        self.set_policy({"params": self.rcfg.get("params") or {}})
 
     def spawn(self, coro):
         t = asyncio.ensure_future(coro)
         self.bg.add(t)
         t.add_done_callback(self.bg.discard)
         return t
+
+    def set_policy(self, c):
+        self.pol = Policy(c.get("params") or {}, len(self.D))
+        self.tag = c.get("tag", self.tag)
+        self.phome.clear()
+        self.dhome.clear()
+        for p in self.P:
+            p.sessions = 0
+        for r in self.queue:
+            r.held = False
+        self.jlog.write(json.dumps(dict(ev="policy", t=time.time(), tag=self.tag, params=c.get("params") or {})) + "\n")
+        self.jlog.flush()
+        log("policy", c.get("params"), "tag", self.tag)
+        self.pump()
 
     def pump(self):
         if self.timer:
@@ -321,11 +363,12 @@ class Router:
         self.queue.append(r)
         self.pump()
 
-    def prefilled(self, room):
+    def prefilled(self, room, parked=True):
         r = self.waiting.pop(room, None)
-        self.stats["notified"] += 1
+        self.stats["notified" if parked else "fallback"] += 1
         if r is not None:
-            r.prefilled = now()
+            if parked:
+                r.prefilled = now()
             if r.queued is None:
                 self.enqueue(r)
 
@@ -437,7 +480,10 @@ class Router:
 
     def count(self, r, miss):
         pol = r.pol
-        if pol is self.pol:
+        if r.pend:
+            r.pend = False
+            pol.pend -= 1
+        if pol is self.pol and not (r.one and pol.one_token_bypass):
             pol.total += 1
             r.counted = 2 if miss else 1
             if miss:
@@ -519,6 +565,7 @@ class Router:
         except ValueError:
             respond(cw, 400, {"error": "invalid JSON body"}, b"Bad Request")
             return 400
+        r.one = r.pol.one_token_bypass and wants_one(d)
         r.stream = bool(d.get("stream"))
         r.p = self.choose_p(r)
         r.p.served += 1
@@ -540,7 +587,9 @@ class Router:
             r.ptask = self.spawn(self.prefill_leg(r, first, hdrs, body))
             if pol.bind != "early":
                 self.waiting[r.room] = r
-                if pol.bind == "mixed":
+                if pol.bind == "mixed" or (r.one and pol.one_token_bypass) or (
+                        pol.bind == "defer" and not any(not q.held for q in self.queue)
+                        and pol.pick(self.D, False) is not None):
                     self.enqueue(r)
                 else:
                     asyncio.get_running_loop().call_later(pol.late_max, self.late_timeout, r)
@@ -589,7 +638,7 @@ class Router:
         r.rid = r.p = r.d = r.queued = r.dispatched = r.prefilled = r.pdone = r.first = r.done = None
         r.usage = r.load = r.ptask = None
         r.qn = r.counted = 0
-        r.held = r.sent = r.stream = False
+        r.one = r.held = r.sent = r.stream = r.pend = False
         r.pol = self.pol
         r.fut = asyncio.get_running_loop().create_future()
         return r
@@ -597,6 +646,9 @@ class Router:
     def finish(self, r, status):
         r.done = now()
         self.waiting.pop(r.room, None)
+        if r.pend:
+            r.pend = False
+            r.pol.pend -= 1
         if r.d is not None:
             r.d.inflight -= 1
         elif r.queued is not None:
@@ -606,11 +658,14 @@ class Router:
         if r.counted and r.pol is self.pol and out is not None and out <= 1:
             self.pol.total -= 1
             self.pol.miss -= r.counted == 2
+        if r.pol.tighten > 0 and r.pol is self.pol and r.stream and status == 200 and out and out > 1 and r.first:
+            r.pol.idone += 1
+            r.pol.imiss += (r.done - r.first) / (out - 1) > r.pol.itl_gate
         self.stats["done" if status == 200 else "cancelled" if status == "cancelled" else "failed"] += 1
         self.stats["held"] += r.held
         rel = lambda x: None if x is None else round(x - r.arrival, 4)
         self.jlog.write(json.dumps(dict(
-            id=r.id, t=round(r.wall, 4), s=r.session, p=r.p.idx if r.p else -1,
+            id=r.id, tag=self.tag, t=round(r.wall, 4), s=r.session, p=r.p.idx if r.p else -1,
             d=r.d.idx if r.d else -1, nb=r.nbytes, q=rel(r.queued), disp=rel(r.dispatched), pf=rel(r.prefilled),
             pd=rel(r.pdone), ft=rel(r.first), end=rel(r.done), st=status, held=r.held, pt=u.get("prompt_tokens"),
             out=out, hit=(u.get("prompt_tokens_details") or {}).get("cached_tokens"), load=r.load, qn=r.qn)) + "\n")
@@ -630,7 +685,12 @@ class Router:
                 if hget(hdrs, b"expect").lower() == b"100-continue":
                     cw.write(b"HTTP/1.1 100 Continue\r\n\r\n")
                 body = await read_body(cr, hdrs)
-                if method == b"POST" and path in GEN_PATHS:
+                if path == b"/metrics":
+                    # Workers are scraped directly; proxying one of them here would count it twice.
+                    body_ = self.metrics()
+                    cw.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nContent-Length: %d\r\n\r\n"
+                             % len(body_) + body_)
+                elif method == b"POST" and path in GEN_PATHS:
                     r = self.new_req(hdrs, body)
                     task = asyncio.ensure_future(self.serve(r, first, hdrs, body, cw))
                     nxt = asyncio.ensure_future(read_head(cr))
@@ -677,11 +737,38 @@ class Router:
                 nxt.add_done_callback(lambda f: f.cancelled() or f.exception())
             cw.close()
 
+    def metrics(self):
+        out = []
+        for k, v in self.stats.items():
+            out += [f"# TYPE pd_router_{k}_total counter", f"pd_router_{k}_total {v}"]
+        for k, v in (("queue", len(self.queue)), ("miss", self.pol.miss), ("total", self.pol.total)):
+            out += [f"# TYPE pd_router_{k} gauge", f"pd_router_{k} {v}"]
+        out.append("# TYPE pd_router_inflight gauge")
+        out += [f'pd_router_inflight{{worker="{w.name}"}} {w.inflight}' for w in self.P + self.D]
+        return ("\n".join(out) + "\n").encode()
+
+
+
+def check(params, roles, workers):
+    """Reject settings this fleet cannot serve. Called when the release is rendered."""
+    if set(roles) != {"prefill", "decode"}:
+        raise ValueError("this router needs prefill and decode roles")
+    if {"workers", "one_token_bypass"} & set(params):
+        raise ValueError("unknown params for a release")
+    policy = Policy(params, workers["decode"])
+    prefill = roles["prefill"]
+    if policy.bind != "early" and not prefill["args"].get("optimistic-prefill-attempts"):
+        raise ValueError("deferred binding needs optimistic-prefill-attempts on prefill")
+    if policy.bind not in ("early", "mixed") and "{ROUTER_NOTIFY}" not in prefill["env"].values():
+        raise ValueError("late binding needs prefill notices sent to {ROUTER_NOTIFY}")
+
 
 async def main():
     run = Path(os.environ["FLEET_RUN"])
     layout = json.loads((run / "layout.json").read_text())
-    router = Router(run, json.loads(sys.argv[1]), layout)
+    for w in layout["workers"]:
+        w["bootstrap_port"] = 8998
+    router = Router(run, {"router": {"params": json.loads(sys.argv[1])}}, layout)
     port = int(layout["router_port"])
     loop = asyncio.get_running_loop()
     await loop.create_datagram_endpoint(lambda: Notify(router), local_addr=("0.0.0.0", port + 1))

@@ -233,6 +233,15 @@ class QualifyTest(Scratch):
         (self.dir / "metrics.after.json").write_text(json.dumps(after))
         self.assertEqual(qualify.realized_acceptance(self.dir), 3.0)
 
+    def test_markers(self) -> None:
+        (self.dir / "reviewed.yaml").write_text("expect: {SGLANG_X: engaged}\n")
+        (self.dir / "server.log").write_text("nothing\n")
+        cfg = {"official": {"roles": {"agg": {"env": {"SGLANG_X": "1"}}}}}
+        with mock.patch.object(qualify, "HERE", self.dir):
+            self.assertEqual(qualify.missing_markers(self.dir, cfg, {}), ["agg: engaged"])
+            (self.dir / "server.log").write_text("now engaged\n")
+            self.assertEqual(qualify.missing_markers(self.dir, cfg, {}), [])
+
     def test_reproduction(self) -> None:
         def trial(job: str, output: int) -> dict:
             path = self.dir / f"{job}.json"

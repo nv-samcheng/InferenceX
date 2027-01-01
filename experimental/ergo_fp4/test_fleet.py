@@ -136,6 +136,41 @@ class RenderTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "attention tensor"):
             resolve(patch)
 
+    def test_store_per_role(self):
+        patch = copy.deepcopy(PD)
+        patch["kvstore"] = {"gib_per_rank": {"decode": 100}, "clients": ["prefill"], "segments": 2}
+        cfg = resolve(patch)
+        hosts = [f"h{i}" for i in range(cfg["nodes"])]
+        layout = fleet_server.place(cfg, hosts, [f"10.0.0.{i + 1}" for i in range(cfg["nodes"])])
+        self.assertEqual(list(fleet_server.store_argv(cfg, layout, 0)), ["master"])
+        self.assertEqual(
+            [p[3] for p in fleet_server.store_argv(cfg, layout, 2)["providers"]], ["200.0"] * 2
+        )
+        env = [
+            fleet_server.launch(cfg, "s", layout, r, "/m", "/d", "agentx")["env"] for r in (0, 2)
+        ]
+        self.assertEqual(["MOONCAKE_LOCAL_HOSTNAME" in e for e in env], [True, False])
+
+    def test_borrowed_memory(self):
+        key = "SGLANG_OPT_HICACHE_FABRIC_"
+        patch = copy.deepcopy(PD)
+        patch["roles"]["prefill"]["workers"] = 2
+        patch["roles"]["prefill"]["env"] = {key + "LENDERS": "{DECODE_HOSTS}", key + "GB": "100"}
+        patch["roles"]["decode"]["env"] = {key + "LEND_GB": "400"}
+        with mock.patch.object(fleet_render, "admit"):
+            cfg = resolve(patch)
+            hosts = [f"h{i}" for i in range(cfg["nodes"])]
+            ips = [f"10.0.0.{i + 1}" for i in range(cfg["nodes"])]
+            layout = fleet_server.place(cfg, hosts, ips)
+            env = fleet_server.launch(cfg, "s", layout, 2, "/m", "/d", "agentx")["env"]
+            self.assertEqual(env[key + "LENDERS"], "10.0.0.7,10.0.0.8")
+            patch["roles"]["decode"]["env"][key + "LEND_GB"] = "300"
+            with self.assertRaisesRegex(ValueError, "borrows"):
+                resolve(patch)
+            patch["roles"]["prefill"]["env"][key + "LENDERS"] = "10.9.9.9"
+            with self.assertRaisesRegex(ValueError, "DECODE_HOSTS"):
+                resolve(patch)
+
     def test_custom_router(self):
         patch = copy.deepcopy(PD)
         patch["router"] = {

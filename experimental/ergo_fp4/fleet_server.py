@@ -109,11 +109,16 @@ def launch(cfg: Json, sha: str, layout: Json, rank: int, model: str, draft: str,
     }
     store = store_of(cfg)
     env = spec["env"]
+    if w["role"] == "prefill":
+        # Decode hosts are split evenly among the prefill workers.
+        lenders = [x for d in layout["workers"] if d["role"] == "decode" for x in d["ips"]]
+        share = len(lenders) // cfg["official"]["ergo_fleet"]["workers"]["prefill"]
+        values["{DECODE_HOSTS}"] = ",".join(lenders[w["idx"] * share : (w["idx"] + 1) * share])
     if w["role"] != "agg":
         env["MC_TCP_BIND_ADDRESS"] = ip
     if store:
         values["{KV_MASTER}"] = f"{layout['ips'][0]}:{STORE_PORT}"
-        if w["role"] in store["roles"]:
+        if w["role"] in store["clients"]:
             env.update(MC_TCP_BIND_ADDRESS=ip, MOONCAKE_LOCAL_HOSTNAME=ip)
 
     def fill(text: str) -> str:
@@ -196,17 +201,18 @@ def store_argv(cfg: Json, layout: Json, rank: int) -> Json:
             f"--metrics_port={STORE_METRICS}",
             *store["master_args"],
         ]
-    if w["role"] in store["roles"] and not store["in_process"]:
+    size = store["gib_per_rank"].get(w["role"], 0)
+    if size and not store["in_process"]:
         out["providers"] = [
             [
                 "fleet/kv_provider.py",
                 w["ips"][local],
                 f"{layout['ips'][0]}:{STORE_PORT}",
-                str(store["gib_per_rank"]),
+                str(4 * size / store["segments"]),
                 store["protocol"],
                 store["devices"],
             ]
-        ] * 4
+        ] * store["segments"]
     return out
 
 
@@ -345,6 +351,16 @@ def listening(ip: str, port: int) -> bool:
         return False
 
 
+def store_env(store: Json, ip: str) -> dict[str, str]:
+    # Store processes keep the image environment, without transport settings of the engines.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MC_", "MOONCAKE_"))}
+    return {
+        **common.launch_env({"env": {}}, env),
+        "MC_TCP_BIND_ADDRESS": ip,
+        **store["provider_env"],
+    }
+
+
 def start_store(
     run: Path, cfg: Json, layout: Json, rank: int, signals: list[int], procs: list[Any]
 ) -> None:
@@ -361,28 +377,35 @@ def start_store(
             pass
     plan = store_argv(cfg, layout, rank)
     if "master" in plan:
-        home = Path(importlib.util.find_spec("mooncake").origin).parent
+        home = Path(importlib.util.find_spec("mooncake").submodule_search_locations[0])
         procs.append(
             spawn(
                 [str(home / plan["master"][0]), *plan["master"][1:]],
                 run / "kvstore-master.log",
+                env=store_env(store, layout["ips"][0]),
             )
         )
     wait_for(
-        lambda: listening(layout["ips"][0], STORE_PORT),
-        900,
-        "KV store master",
-        signals,
-        procs,
+        lambda: listening(layout["ips"][0], STORE_PORT), 900, "KV store master", signals, procs
     )
-    w, local = assignment(layout, rank)
-    env = {
-        **common.launch_env({"env": {}}, os.environ),
-        "MC_TCP_BIND_ADDRESS": w["ips"][local],
-        **store["provider_env"],
-    }
+    if not store["deferred"]:
+        mount_store(run, cfg, layout, rank, signals, procs)
+        count = cfg["physical_gpus"] // 4
+        wait_for(
+            lambda: all((run / f"kvstore-{i}.ready").exists() for i in range(count)),
+            1800,
+            "peer KV store providers",
+            signals,
+            procs,
+        )
+
+
+def mount_store(
+    run: Path, cfg: Json, layout: Json, rank: int, signals: list[int], procs: list[Any]
+) -> None:
+    env = store_env(store_of(cfg), layout["ips"][rank])
     marks = []
-    for i, (script, *args) in enumerate(plan.get("providers", [])):
+    for i, (script, *args) in enumerate(store_argv(cfg, layout, rank).get("providers", [])):
         marks.append(Path(os.environ["TMPDIR"]) / f"provider{i}.up")
         procs.append(
             spawn(
@@ -391,21 +414,13 @@ def start_store(
                 env=env,
             )
         )
-    wait_for(
-        lambda: all(m.exists() for m in marks),
-        900,
-        "KV store providers",
-        signals,
-        procs,
-    )
+    wait_for(lambda: all(m.exists() for m in marks), 900, "KV store providers", signals, procs)
     (run / f"kvstore-{rank}.ready").touch()
-    count = cfg["physical_gpus"] // 4
-    wait_for(
-        lambda: all((run / f"kvstore-{i}.ready").exists() for i in range(count)),
-        1800,
-        "peer KV store providers",
-        signals,
-        procs,
+
+
+def store_mounted(run: Path, cfg: Json) -> bool:
+    return not store_of(cfg) or all(
+        (run / f"kvstore-{i}.ready").exists() for i in range(cfg["physical_gpus"] // 4)
     )
 
 
@@ -477,6 +492,7 @@ def supervise(
     checks = spec["health_check"]
     deadline = time.monotonic() + checks["interval_seconds"] * checks["max_attempts"]
     probe, confirmed = 0.0, False
+    deferred = bool((store_of(cfg) or {}).get("deferred"))
 
     def alive() -> None:
         if signals:
@@ -492,6 +508,10 @@ def supervise(
         if not confirmed:
             if now >= deadline:
                 raise TimeoutError("SGLang startup timeout")
+            if deferred and (home / "ready").exists():
+                # Segments mounted after loading do not compete with it for host memory.
+                mount_store(run, cfg, layout, rank, signals, helpers)
+                deferred = False
             if local == 0 and now >= probe:
                 probe = now + checks["interval_seconds"]
                 ready = home / "ready"
@@ -502,8 +522,12 @@ def supervise(
                     )
                     if started and common.ready(home, spec, w["head_ip"], w["port"]):
                         publish(ready, dict(worker=w["name"]))
-                if rank == 0 and all(
-                    (run / "workers" / x["name"] / "ready").exists() for x in layout["workers"]
+                if (
+                    rank == 0
+                    and all(
+                        (run / "workers" / x["name"] / "ready").exists() for x in layout["workers"]
+                    )
+                    and store_mounted(run, cfg)
                 ):
                     helpers.append(
                         start_router(

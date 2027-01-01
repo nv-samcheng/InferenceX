@@ -7,3 +7,6 @@ env: {}
 # reviewed runtime code replaces. A rule is lifted for recipes that set one of its triggers,
 # written as rule: {setting: [values]}.
 superseded: {}
+# Log messages that show an enabled option took effect, written as setting: text.
+# qualify.py flags timed runs in which a worker with that setting never logged the text.
+expect: {}

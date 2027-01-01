@@ -152,6 +152,32 @@ def fleet_traffic(run: Path, layout: Json) -> dict[str, float]:
     return traffic
 
 
+def missing_markers(run: Path, cfg: Json, layout: Json) -> list[str]:
+    """Engagement messages that an enabled option should have logged on each worker."""
+    table = (yaml.safe_load((HERE / "reviewed.yaml").read_text()) or {}).get("expect") or {}
+    roles = cfg["official"]["roles"]
+    if "ergo_fleet" in cfg["official"]:
+        lead = "decode0" if "decode" in roles else "agg0"
+        logs = [
+            (
+                w["name"],
+                w["role"],
+                "server.log" if w["name"] == lead else f"server-rank{w['first']}.log",
+            )
+            for w in layout["workers"]
+        ]
+    else:
+        logs = [("agg", "agg", "server.log")]
+    missing = []
+    for name, role, log in logs:
+        env = roles[role]["env"]
+        wanted = [m for k, m in table.items() if env.get(k, "0") not in ("0", "")]
+        if wanted:
+            text = (run / log).read_text(errors="replace")
+            missing += [f"{name}: {m}" for m in wanted if m not in text]
+    return missing
+
+
 def finished(run: Path) -> None:
     for name in ("exit", "controller.status", "client.status"):
         require((run / name).read_text().strip() == "0", f"{run.name}: {name} is not 0")
@@ -299,6 +325,7 @@ def timed(run: Path) -> Json:
         fleet.update(layout=cfg["layout_label"], worker_requests=fleet_traffic(run, layout))
         if not all(fleet["worker_requests"].values()):
             review.append("a fleet worker served no requests")
+    review += [f"missing log marker {m}" for m in missing_markers(run, cfg, layout)]
     return dict(
         job=job,
         point=cfg["key"].removesuffix("final"),

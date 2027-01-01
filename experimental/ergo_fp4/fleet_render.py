@@ -73,7 +73,9 @@ ROUTER_KEYS = {
 }
 STORE_KEYS = {
     "gib_per_rank",
-    "roles",
+    "clients",
+    "segments",
+    "deferred",
     "devices",
     "protocol",
     "master_args",
@@ -243,7 +245,9 @@ def router_spec(spec: Json, roles: dict[str, Json], counts: dict[str, int]) -> J
 def store_spec(spec: Json, roles: dict[str, Json]) -> Json:
     check(set(spec) <= STORE_KEYS and "gib_per_rank" in spec, "unknown KV store setting")
     out = {
-        "roles": sorted(roles),
+        "clients": sorted(roles),
+        "segments": 4,
+        "deferred": False,
         "protocol": "rdma",
         "master_args": [],
         "provider_env": {},
@@ -251,8 +255,15 @@ def store_spec(spec: Json, roles: dict[str, Json]) -> Json:
         "devices": "",
         **copy.deepcopy(spec),
     }
+    size = out["gib_per_rank"]
+    if not isinstance(size, dict):
+        size = out["gib_per_rank"] = dict.fromkeys(sorted(roles), size)
     check(
-        set(out["roles"]) <= roles.keys() and out["gib_per_rank"] > 0,
+        set(size) <= roles.keys()
+        and set(out["clients"]) <= roles.keys()
+        and all(v > 0 for v in size.values())
+        and size
+        and out["segments"] > 0,
         "invalid KV store",
     )
     out["master_args"] = [str(x) for x in out["master_args"]]
@@ -261,6 +272,26 @@ def store_spec(spec: Json, roles: dict[str, Json]) -> Json:
         "unknown KV provider environment",
     )
     return out
+
+
+def check_borrowing(roles: dict[str, Json], counts: dict[str, int]) -> None:
+    """Host cache memory may be borrowed only from decode hosts of the same fleet."""
+    prefix = "SGLANG_OPT_HICACHE_FABRIC_"
+    for name, role in roles.items():
+        env = role["env"]
+        check(
+            env.get(prefix + "LENDERS", "{DECODE_HOSTS}") == "{DECODE_HOSTS}"
+            and (name == "prefill" or prefix + "LENDERS" not in env)
+            and (name == "decode" or prefix + "LEND_GB" not in env),
+            f"{name}: only prefill may borrow host memory, and only from {{DECODE_HOSTS}}",
+        )
+        if prefix + "LENDERS" in env:
+            decode = roles["decode"]
+            want = float(env.get(prefix + "GB", 0)) * 4 * role["nodes"] * counts[name]
+            have = float(decode["env"].get(prefix + "LEND_GB", 0))
+            have *= decode["nodes"] * counts["decode"]
+            check(0 < want <= have, f"prefill borrows {want:.0f} GB, decode lends {have:.0f} GB")
+            check(role["args"].get("enable-hierarchical-cache"), "borrowing needs HiCache")
 
 
 def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
@@ -304,6 +335,14 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
     official, env = config["official"], config["client_env"]
     official["roles"] = roles
     counts = {n: patch["roles"][n]["workers"] for n in names}
+    for name in names:
+        if any("{DECODE_HOSTS}" in v for v in roles[name]["env"].values()):
+            check(
+                name == "prefill"
+                and roles["decode"]["nodes"] * counts["decode"] % counts[name] == 0,
+                "{DECODE_HOSTS} needs decode hosts divisible among prefill workers",
+            )
+    check_borrowing(roles, counts)
     fleet: Json = {
         "workers": counts,
         "router": router_spec(patch["router"], roles, counts),
@@ -342,8 +381,7 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
         if a.get("enable-hierarchical-cache"):
             check("hicache-size" in a, f"{name}: state hicache-size explicitly")
             dram += a["hicache-size"] * tp * count
-        if name in fleet.get("kvstore", {}).get("roles", []):
-            dram += fleet["kvstore"]["gib_per_rank"] * tp * count
+        dram += fleet.get("kvstore", {}).get("gib_per_rank", {}).get(name, 0) * tp * count
         dp = f" DP{a['attn-dp-size']}" if a.get("attn-dp-size", 1) > 1 else ""
         label.append(f"{count}x {name} TP{tp}{dp} EP{a['expert-parallel-size']}")
     bench = official["benchmark"]
