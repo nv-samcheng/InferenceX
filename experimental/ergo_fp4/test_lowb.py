@@ -74,6 +74,24 @@ class LowBatchStackTest(unittest.TestCase):
             with self.subTest(env=env), self.assertRaisesRegex(ValueError, "wide-all"):
                 render(stack(6, **env))
 
+    def test_c8_wide_all_point(self) -> None:
+        # MI4 TCO pair 3839677 (AgentX) / 3839719 (native): DS6 low-batch stack with wide-all at C8.
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c8lowbsixwcolo"
+        cfg = resolve(IX, key, points[key], "0" * 40)
+        self.assertEqual(
+            cfg["client_env"]["RECIPE_FINGERPRINT"],
+            "b4270d25eb36e1598dd50b9c395025be6229a54ea4b7f14ed5a5a0c8abda8a16",
+        )
+        self.assertEqual(cfg["client_env"]["CONC"], "8")
+        self.assertEqual((cfg["nodes"], cfg["physical_gpus"]), (2, 8))
+        self.assertFalse(cfg["dedicated_client"])
+        self.assertEqual(cfg["golden_acceptance_length"], "3.96")
+        agg = cfg["official"]["roles"]["agg"]
+        self.assertEqual(agg["args"]["max-running-requests"], 8)
+        self.assertEqual(agg["args"]["speculative-dspark-block-size"], 6)
+        self.assertEqual(agg["env"]["SGLANG_OPT_ERGO_PE_WIDE_ALL"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()
