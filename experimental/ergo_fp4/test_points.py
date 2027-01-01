@@ -108,6 +108,36 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(option["env"].pop("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH"), "1")
         self.assertEqual(option, points["tp8c32peerswarshort"])
 
+    def test_sp_fp32_moe_blend(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        flag = "SGLANG_OPT_ERGO_SP_FP32_MOE_BLEND"
+        name = "tp8c64spgrepcolo"
+        patch = copy.deepcopy(points[name])
+        control = resolve(IX, name, patch, "0" * 40)
+        patch["env"][flag] = "1"
+        trial = resolve(IX, name, patch, "0" * 40)
+        self.assertEqual(trial["example_argv"], control["example_argv"])
+        self.assertEqual(trial["golden_acceptance_length"], control["golden_acceptance_length"])
+        self.assertNotEqual(
+            trial["client_env"]["RECIPE_FINGERPRINT"], control["client_env"]["RECIPE_FINGERPRINT"]
+        )
+        timed = mode_env(trial, "agentx", "192.0.2.1")
+        native = mode_env(dict(trial, ergo_mode="native"), "native", "192.0.2.1")
+        self.assertEqual(timed[flag], "1")
+        self.assertEqual(native[flag], "1")
+        self.assertNotIn("SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS", timed)
+        expected = copy.deepcopy(control["official"])
+        expected["roles"]["agg"]["env"][flag] = "1"
+        self.assertEqual(trial["official"], expected)
+
+        patch["env"][flag] = "0"
+        with self.assertRaisesRegex(ValueError, "unexpected feature setting"):
+            resolve(IX, name, patch, "0" * 40)
+        sharded = copy.deepcopy(points["tp8c64spgpre"])
+        sharded["env"][flag] = "1"
+        with self.assertRaisesRegex(ValueError, "replicated shared expert"):
+            resolve(IX, "tp8c64spgpre", sharded, "0" * 40)
+
     def test_incompatible_settings(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         for point, env in [

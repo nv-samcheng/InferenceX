@@ -66,6 +66,7 @@ FEATURES = {
     "SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1",
     "SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT": "1",
     "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER": "1",
+    "SGLANG_OPT_ERGO_SP_FP32_MOE_BLEND": "1",
     "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH": "1",
     "SGLANG_OPT_ERGO_UP_RELU2_TP8_M16": "1",
 }
@@ -180,6 +181,16 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and env.get("SGLANG_OPT_ERGO_AR_NORM_FUSION") == "1"
             and env.get("SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS") != "1",
             "PE8 requires the mixed FP32 push boundary",
+        )
+    if "SGLANG_OPT_ERGO_SP_FP32_MOE_BLEND" in extra:
+        check(
+            args["dtype"] == "bfloat16"
+            and args["moe-a2a-backend"] == "megamoe"
+            and env.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL") == "1"
+            and env.get("SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL") == "1"
+            and env.get("SGLANG_ERGO_SP_REPLICATED_SHARED") == "1"
+            and "SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS" not in env,
+            "SP FP32 blend requires BF16 sequence-parallel MegaMoE with a replicated shared expert",
         )
     if "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS" in extra:
         check(
