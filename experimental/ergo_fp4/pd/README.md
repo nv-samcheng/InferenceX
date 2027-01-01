@@ -4,7 +4,9 @@ A point `p<P>x<m>d<D>x<n>c<C>` in [points.yaml](points.yaml) runs `m` prefill wo
 `n` decode workers at TP`D` behind one router, with AgentX concurrency `C`. Each role starts from a
 standalone template in [../points.yaml](../points.yaml) and lists only its role changes. The
 precision recipe is unchanged. The InferenceX recipe builder applies the golden acceptance of the
-DSpark block to both roles.
+DSpark block to both roles. `p8x1d8x1c184` is the 16-GPU point measured for the concurrency-64
+row. `p4x1d8x1c64` only illustrates a mixed-TP layout: its single TP4 prefill worker saturates at
+concurrency 64, so it is not a release candidate.
 
 Prefill hosts come first and decode hosts follow. The CPU client shares the last decode host,
 which runs no head services, or the first prefill host when the decode worker has a single host.
