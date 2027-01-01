@@ -6,13 +6,15 @@ standalone template in [../points.yaml](../points.yaml) and lists only its role 
 precision recipe is unchanged. The InferenceX recipe builder applies the golden acceptance of the
 DSpark block to both roles.
 
-Prefill hosts come first and decode hosts follow. The client shares the last decode host, which
-runs no head services, unless the point sets `client: {dedicated: true}`. On OCI-JHB an idle
-dedicated client host can trigger the idle-GPU reaper when it holds a quarter or more of the
-allocated GPUs. The router is `sgl-router` from the serving image on the first prefill host. It
+Prefill hosts come first and decode hosts follow. The CPU client shares the last decode host,
+which runs no head services, or the first prefill host when the decode worker has a single host.
+A point can instead set `client: {dedicated: true}`. On OCI-JHB an idle dedicated client host can
+trigger the idle-GPU reaper when it holds a quarter or more of the allocated GPUs. The client
+checks its host and runs with `CUDA_VISIBLE_DEVICES` empty. The router is `sgl-router` from the serving image on the first prefill host. It
 reads each worker's role from `/server_info`. KV moves over Mooncake on MNNVL. Throughput per GPU
 counts every prefill and decode GPU. A TP4 prefill with a TP8 decode needs the Ergo direct sender
-in the pinned SGLang (`SGLANG_OPT_ERGO_PD_PACK=pack`, no staging buffer).
+in the pinned SGLang (`SGLANG_OPT_ERGO_PD_PACK=pack`, no staging buffer). The release tool refuses
+such a point when the pinned SGLang does not define that setting.
 
 Every worker rank runs the recipe's [server.sh](../server.sh) and [server.py](../server.py)
 unchanged against `reference/<key>-<role>.json`. [pd_layout.py](pd_layout.py) derives that
@@ -83,7 +85,7 @@ umask 077
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars R POINT GEN PIN EXPECTED_ACCOUNT JOB_PREFIX
 release="$R/scripts/$GEN/$POINT"
-[[ $POINT =~ ^p[48]x[1-9]d[48]x[1-9]c[1-9][0-9]*[a-z]*final$ && $GEN =~ ^g[1-9][0-9]*$ ]]
+[[ $POINT =~ ^p[48]x[1-9]d[48]x[1-9]c[1-9][0-9]*[a-z]*(final|quality)$ && $GEN =~ ^g[1-9][0-9]*$ ]]
 [[ $R =~ ^/[a-zA-Z0-9_./-]+$ && $PIN =~ ^[0-9a-f]{64}$ ]]
 (cd "$release" && printf '%s  SHA256SUMS\n' "$PIN" | sha256sum -c - && sha256sum --quiet -c SHA256SUMS)
 N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"])' \
@@ -100,7 +102,8 @@ sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos=normal \
 probes scratch, runs the platform and image stages of `stage.sh`, stages the client, starts each
 worker in its own step through [pd_server.sh](pd_server.sh), starts the router once every worker
 is ready, sends the [functional check](pd_smoke.py) through the router and then runs the timed
-[client](pd_client.py). Commands go to `commands.sh` and phase events to `events.log`.
+[client](pd_client.py) or, for a native release, the [quality gates](#native-quality-gates).
+Commands go to `commands.sh` and phase events to `events.log`.
 
 ## Check the run
 

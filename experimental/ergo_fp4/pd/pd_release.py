@@ -62,6 +62,14 @@ def prepare(
     points = yaml.safe_load((RECIPE / "points.yaml").read_text())
     specs = yaml.safe_load((HERE / "points.yaml").read_text())
     config = resolve_pd(ROOT / "inferencex-e2e", point, specs[point], points, revision)
+    with tarfile.open(source / "sglang.tar.gz") as tar:
+        member = tar.extractfile("python/sglang/srt/environ.py")
+        if member is None:
+            raise ValueError("missing SGLang environment definitions")
+        defined = member.read().decode()
+    for role in config["official"]["roles"].values():
+        if "SGLANG_OPT_ERGO_PD_PACK" in role["env"] and "SGLANG_OPT_ERGO_PD_PACK =" not in defined:
+            raise ValueError("the pinned SGLang lacks the Ergo mixed-TP sender")
     config["ergo_mode"] = mode
     key = point + ("final" if mode == "agentx" else "quality")
     config["key"] = key

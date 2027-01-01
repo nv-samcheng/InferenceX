@@ -77,7 +77,8 @@ def assign(
     resolve: Callable[[str], str] = socket.gethostbyname,
 ) -> dict[str, Any]:
     """Prefill workers take the first hosts and decode workers follow. A dedicated client host
-    comes last, otherwise the client shares the last decode host, which runs no head services."""
+    comes last. Otherwise the client shares a decode rank host without head services, or the
+    first prefill host when the decode worker has one host."""
     require(len(hosts) == reference["nodes"] == len(set(hosts)), "host count")
     workers = []
     cursor = 0
@@ -104,12 +105,14 @@ def assign(
     require(cursor + int(dedicated) == len(hosts), "host count does not match the serving layout")
     gpus = sum(w["tp"] for w in workers)
     require(gpus == reference["physical_gpus"], "serving GPU count")
+    last = workers[-1]["nodes"]
+    shared = last[-1] if len(last) > 1 else hosts[0]
     return dict(
         hosts=hosts,
         workers=workers,
         servers=hosts[:cursor],
         router=dict(host=hosts[0], ip=resolve(hosts[0]), port=reference["router_port"]),
-        client=hosts[cursor] if dedicated else hosts[cursor - 1],
+        client=hosts[cursor] if dedicated else shared,
         physical_gpus=gpus,
         allocated_gpus=GPUS_PER_HOST * len(hosts),
     )
