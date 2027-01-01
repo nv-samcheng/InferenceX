@@ -2,7 +2,7 @@
 set -eo pipefail
 umask 077
 export TZ=UTC
-[[ $# == 3 && $1 =~ ^p[48]x[1-9]d[48]x[1-9]c[1-9][0-9]*[a-z]*final$ &&
+[[ $# == 3 && $1 =~ ^p[48]x[1-9]d[48]x[1-9]c[1-9][0-9]*[a-z]*(final|quality)$ &&
     $2 =~ ^g[1-9][0-9]*$ && $3 =~ ^[0-9a-f]{64}$ ]] || exit 2
 export POINT=$1 GEN=$2
 pin=$3
@@ -38,8 +38,13 @@ export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 shape=$(python3 -I -B pd_layout.py check-release "$RELEASE" "$POINT")
 read -r N SERVERS ERGO_MODE ERGO_BUILD <<<"$shape"
 export SERVERS ERGO_MODE ERGO_BUILD PORT=30000
-[[ $SLURM_JOB_NUM_NODES == "$N" && $SLURM_JOB_END_TIME =~ ^[0-9]+$ && $ERGO_MODE == agentx ]]
-required_seconds=3900
+[[ $SLURM_JOB_NUM_NODES == "$N" && $SLURM_JOB_END_TIME =~ ^[0-9]+$ ]]
+case "$ERGO_MODE" in
+    agentx) client_script="$RELEASE/pd_client.sh"; required_seconds=3900;;
+    native) client_script="$RELEASE/pd_quality.sh"; required_seconds=9500;;
+    *) exit 2;;
+esac
+[[ -f $client_script ]]
 mkdir -p "$R/runs"
 mkdir -m700 "$RUN"
 event() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$RUN/events.log"; }
@@ -151,8 +156,8 @@ event "platform_pass scratch=$W"
 record_cmd "${serve[@]}" --mem=0 -c4 bash "$RELEASE/stage.sh" image
 "${serve[@]}" --mem=0 -c4 bash "$RELEASE/stage.sh" image >"$RUN/image-step.log" 2>&1 &
 image_pid=$!
-record_cmd "${client[@]}" bash "$RELEASE/pd_client.sh" stage
-"${client[@]}" bash "$RELEASE/pd_client.sh" stage >"$RUN/client-stage.log" 2>&1 &
+record_cmd "${client[@]}" bash "$client_script" stage
+"${client[@]}" bash "$client_script" stage >"$RUN/client-stage.log" 2>&1 &
 client_pid=$!
 event stage_start
 while [[ -n $image_pid || -n $client_pid ]]; do
@@ -225,9 +230,9 @@ python3 -I -B "$RELEASE/pd_smoke.py" --run-dir "$RUN" >"$RUN/smoke.log" 2>&1 || 
 event smoke_pass
 server_alive || exit 23
 if (( SLURM_JOB_END_TIME-$(date +%s) < required_seconds )); then event insufficient_time; exit 24; fi
-record_cmd "${client[@]}" bash "$RELEASE/pd_client.sh" run
+record_cmd "${client[@]}" bash "$client_script" run
 event client_start
-"${client[@]}" bash "$RELEASE/pd_client.sh" run >"$RUN/client-run.log" 2>&1 &
+"${client[@]}" bash "$client_script" run >"$RUN/client-run.log" 2>&1 &
 client_pid=$!
 while kill -0 "$client_pid" 2>/dev/null; do
     server_alive || { event server_failed_during_client; exit 25; }

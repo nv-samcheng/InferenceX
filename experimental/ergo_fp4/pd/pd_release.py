@@ -33,7 +33,9 @@ PD_FILES = (
 RECIPE_FILES = ("build_server.py", "check_weka.py", "server.py", "server.sh")
 
 
-def prepare(point: str, source: Path, client: Path, traces: Path, destination: Path) -> None:
+def prepare(
+    point: str, mode: str, source: Path, client: Path, traces: Path, destination: Path
+) -> None:
     if not POINT.fullmatch(point):
         raise ValueError(f"unknown point {point}")
     revision = git("rev-parse", "HEAD")
@@ -59,7 +61,8 @@ def prepare(point: str, source: Path, client: Path, traces: Path, destination: P
     points = yaml.safe_load((RECIPE / "points.yaml").read_text())
     specs = yaml.safe_load((HERE / "points.yaml").read_text())
     config = resolve_pd(ROOT / "inferencex-e2e", point, specs[point], points, revision)
-    key = point + "final"
+    config["ergo_mode"] = mode
+    key = point + ("final" if mode == "agentx" else "quality")
     config["key"] = key
     release = destination / key
     release.mkdir(mode=0o700, parents=True)
@@ -74,6 +77,14 @@ def prepare(point: str, source: Path, client: Path, traces: Path, destination: P
         shutil.copyfile(HERE / name, release / name)
     for name in RECIPE_FILES:
         shutil.copyfile(RECIPE / name, release / name)
+    if mode == "native":
+        if not (HERE / "pd_quality.sh").is_file():
+            raise ValueError("missing prefill/decode native validation scripts")
+        shutil.copyfile(HERE / "pd_quality.sh", release / "pd_quality.sh")
+        (release / "quality").mkdir()
+        for file in sorted((RECIPE / "quality").iterdir()):
+            if file.suffix in {".py", ".sh", ".txt", ".json"}:
+                shutil.copyfile(file, release / "quality" / file.name)
     shutil.copyfile(ROOT / "inferencex-e2e/benchmarks/check_env.sh", release / "check_env.sh")
     shutil.copyfile(client, release / "client.sha256")
     shutil.copyfile(traces, release / "weka.sha256")
@@ -120,9 +131,10 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("point", help="Key in pd/points.yaml")
+    parser.add_argument("mode", choices=["agentx", "native"])
     parser.add_argument("source", type=Path, help="Output of pack_server.py")
     parser.add_argument("client", type=Path, help="runtime.sha256 from build_client.py")
     parser.add_argument("traces", type=Path, help="weka.sha256 from prepare_data.py")
     parser.add_argument("destination", type=Path, help="Parent directory of fresh point releases")
     ns = parser.parse_args()
-    prepare(ns.point, ns.source, ns.client, ns.traces, ns.destination.resolve())
+    prepare(ns.point, ns.mode, ns.source, ns.client, ns.traces, ns.destination.resolve())

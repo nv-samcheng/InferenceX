@@ -59,8 +59,7 @@ def check_release(release: Path, point: str) -> list[object]:
     env = config["client_env"]
     require(
         config["key"] == point
-        and config["ergo_mode"] == "agentx"
-        and point.endswith("final")
+        and point.endswith({"agentx": "final", "native": "quality"}[config["ergo_mode"]])
         and config["ergo_build"] == 1
         and (release / "build_server.py").is_file()
         and source["InferenceX"] == config["infx_revision"]

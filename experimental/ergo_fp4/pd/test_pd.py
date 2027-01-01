@@ -111,16 +111,24 @@ class PdTest(unittest.TestCase):
             (release / "server-source" / "manifest.json").write_text(
                 json.dumps({"InferenceX": "0" * 40})
             )
-            key = self.config["key"]
-            (release / "reference" / f"{key}.json").write_text(json.dumps(self.config))
-            for role in ("prefill", "decode"):
-                derived = role_reference(self.config, role)
-                (release / "reference" / f"{derived['key']}.json").write_text(json.dumps(derived))
-            self.assertEqual(check_release(release, key), [3, 3, "agentx", 1])
+            for mode, suffix in (("agentx", "final"), ("native", "quality")):
+                config = dict(self.config, ergo_mode=mode, key=POINT + suffix)
+                key = config["key"]
+                (release / "reference" / f"{key}.json").write_text(json.dumps(config))
+                for role in ("prefill", "decode"):
+                    derived = role_reference(config, role)
+                    path = release / "reference" / f"{derived['key']}.json"
+                    path.write_text(json.dumps(derived))
+                self.assertEqual(check_release(release, key), [3, 3, mode, 1])
             derived["official"]["roles"]["agg"]["env"]["SGLANG_OPT_ERGO_PD_PACK"] = "off"
-            (release / "reference" / f"{derived['key']}.json").write_text(json.dumps(derived))
+            path.write_text(json.dumps(derived))
             with self.assertRaises(RuntimeError):
                 check_release(release, key)
+            (release / "reference" / f"{POINT}final.json").write_text(
+                json.dumps(dict(self.config, ergo_mode="native"))
+            )
+            with self.assertRaises(RuntimeError):
+                check_release(release, POINT + "final")
 
     def test_layout(self) -> None:
         layout = self.layout

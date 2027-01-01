@@ -114,6 +114,12 @@ def main() -> None:
     )
     if not passed:
         raise SystemExit("prefill-to-decode smoke check failed")
+    # Counter baselines after this check, so client-phase deltas exclude it.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for worker in layout["workers"]:
+        url = f"http://{worker['ips'][0]}:{worker['port']}/metrics"
+        with opener.open(url, timeout=30) as response:
+            (run / worker["name"] / "metrics.preclient.prom").write_bytes(response.read())
 
 
 if __name__ == "__main__":
