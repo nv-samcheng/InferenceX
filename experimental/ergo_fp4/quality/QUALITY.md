@@ -40,6 +40,13 @@ bash "$RELEASE/quality/client_quality.sh" stage
 bash "$RELEASE/quality/client_quality.sh" run
 ```
 
+Keep `$RUN/layout.json` with `$RUN/quality/placement-stage.json` and
+`$RUN/quality/placement-run.json`. Both steps record the job, short hostname, planned
+client, layout digest, CPU affinity and `CUDA_VISIBLE_DEVICES`. Each step requires
+the host selected by the layout and an explicitly empty CUDA mask. An unset mask is
+recorded as `null` and fails the check. Offline audit verifies the saved observations
+against the layout and job. Use the matching release for each run.
+
 1. Native SPEED-Bench replays 80 streaming completion requests at concurrency 64 with maximum length 4096. It uses the curve's thinking-on settings. The planner selects the Ergo DSpark curve by model prefix, draft and block length. For acceptance length, the verifier compares the engine's generated tokens minus completed requests with verification steps, using the counter deltas from the before and settled-after snapshots. The official verdict uses the measured-to-golden ratio rounded to four decimals and requires 0.95 through 1.05 inclusive. The upstream CLI can exit successfully on a failing verdict. This wrapper checks the recorded verdict, the requests and the counters.
 2. The client then runs all 1,319 GSM8K cases. Both strict match and flexible extraction must reach 0.90. A single eval concurrency of at least 16 requires GPQA Diamond in the same lm-eval invocation. Its 198 questions run twice with shuffled choices and require strict match of at least 0.80. The client uses the standard InferenceX request limit of 262144 for GPQA on Ergo. The original SRT recipe caps generation at 131072 tokens. Retain that deployment setting and inspect any length-limited responses.
 3. Successful runs require both client processes to exit successfully and `$RUN/quality/quality.json` to contain `"status": "pass"`. A missing report counts as incomplete. When comparing to the timed run, verify the same recipe fingerprint, code revisions and server arguments. Confirm identical effective engine settings except for simulated acceptance and placement. Never use native evaluation requests to calculate AgentX performance.

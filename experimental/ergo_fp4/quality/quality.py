@@ -6,6 +6,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import socket
 import subprocess
 import sys
 import time
@@ -191,6 +192,39 @@ def eval_check(out: Path, target: Json) -> Json:
     return answer
 
 
+def check_placement(run: Path, phase: str, job: str) -> None:
+    placement = read(run / "quality" / f"placement-{phase}.json")
+    layout = run / "layout.json"
+    require(placement["phase"] == phase and placement["job_id"] == job, "wrong client step")
+    require(placement["layout_sha256"] == sha(layout), "client layout changed")
+    require(
+        placement["host"] == placement["client"] == read(layout)["client"],
+        "wrong native client host",
+    )
+    require(placement["cuda_visible_devices"] == "", "native client requires an empty CUDA mask")
+    cpus = placement["cpus_allowed"]
+    require(
+        cpus and all(type(cpu) is int and cpu >= 0 for cpu in cpus) and sorted(set(cpus)) == cpus,
+        "invalid native client affinity",
+    )
+
+
+def record_placement(run: Path, phase: str) -> None:
+    layout = run / "layout.json"
+    job = os.environ["SLURM_JOB_ID"]
+    placement = dict(
+        phase=phase,
+        job_id=job,
+        host=socket.gethostname().split(".")[0],
+        client=read(layout)["client"],
+        layout_sha256=sha(layout),
+        cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
+        cpus_allowed=sorted(os.sched_getaffinity(0)),
+    )
+    save(run / "quality" / f"placement-{phase}.json", placement)
+    check_placement(run, phase, job)
+
+
 def preflight(run: Path, target: Json) -> Json:
     dataset = Path(os.environ["SPEED_DATASET"])
     prompts = speedbench.load(dataset)
@@ -307,6 +341,8 @@ def audit(run: Path) -> Json:
         if not manifest.is_file() or sha(manifest) != prepared["input_sha256"][key]:
             errors.append("missing or different " + key)
     require(str(info["slurm_job_id"]) == prepared["job_id"], "wrong preflight job")
+    for phase in ("stage", "run"):
+        check_placement(run, phase, prepared["job_id"])
     stages = read(out / "stages.json")
     require(stages["speed"]["end_ns"] <= stages["eval"]["start_ns"], "overlapping gates")
     verdict = dict(**prepared, status="fail", mode="native")
@@ -349,6 +385,8 @@ def main() -> int:
     if args.action == "plan":
         print(json.dumps(target))
         return 0
+    if args.action in ("stage", "run"):
+        record_placement(run, args.action)
     if args.action == "stage":
         prepared = preflight(run, target)
         subprocess.run(
@@ -359,6 +397,7 @@ def main() -> int:
         save(out / "prepared.json", prepared)
         return 0
     if args.action == "run":
+        check_placement(run, "stage", os.environ["SLURM_JOB_ID"])
         require(preflight(run, target) == read(out / "prepared.json"), "preflight inputs changed")
         launch(run, target)
     verdict = audit(run)
