@@ -195,6 +195,18 @@ The persistent expert option uses a two-window schedule for one to eight decode 
 
 Points ending in `pre` and `tp8c64spghighiv` move top-p plan construction into initialization. Report setup time separately and retain the entire official profiling window. At 16 or more clients these points also enable the [native limit diagnostic](quality/QUALITY.md#optional-gpqa-limit-audit). A difference between such a pair is the joint effect of the listed changes. Use the official native checks and audit the server logs in both modes. The counter emits no prompts or generated text.
 
+### Combined decode stack at 72 and 76 clients
+
+`tp8c72ekcolo` and `tp8c76ekcolo` extend the replicated sequence-parallel recipe of `tp8c64spgrep` to 72 and 76 clients on eight GB300s with a colocated client. Each sets server admission and the decode graph limit to its client count. Each captures explicit decode graph sizes up to that limit, and widens the logits and draft vocabulary gathers. They enable these stack options together:
+
+- The MegaMoE grid combine with its private DeepGEMM header (see [SOURCE_BUILD.md](SOURCE_BUILD.md)). The renderer allows it for 64 to 80 clients.
+- The TP8 middle split of the shared-expert up projection.
+- Tensor-parallel DSpark top-p with local owner sampling.
+- The sparse verify mask and matched commit-projection columns.
+- The target-graph draft attention path (`SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT=0`).
+
+`tp8c72fqcolo` adds `SGLANG_OPT_ERGO_BCG_QK_MIN_TOKENS=1` to `tp8c72ekcolo`. These keys need server pins whose SGLang implements the corresponding options, such as comp E `3c5414326835dc53140d631fa80ff0072a79e275`. V3 does not implement them, so check the pinned source before preparing a release. Every option keeps the original operand and accumulation precision. The local top-p split keeps the full-row FP32 accumulation order. Compare each key against its predecessor at the same client count, and run the native check on the same key.
+
 To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with Python 3.11 and PyYAML.
 
 ```bash

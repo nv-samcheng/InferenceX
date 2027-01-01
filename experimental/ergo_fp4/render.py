@@ -20,6 +20,7 @@ POINT = re.compile(r"tp(4|8)c([1-9][0-9]*)[a-z]*")
 ARGS = {
     "chunked-prefill-size",
     "cuda-graph-backend-prefill",
+    "cuda-graph-bs-decode",
     "cuda-graph-bs-prefill",
     "cuda-graph-max-bs-decode",
     "cuda-graph-max-bs-prefill",
@@ -53,6 +54,12 @@ FEATURES = {
     "SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS": "64",
     "SGLANG_LOG_ERGO_NATIVE_LIMITS": "1",
     "SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH": "8",
+    "SGLANG_OPT_DSPARK_TP_TOP_P": "1",
+    "SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL": "1",
+    "SGLANG_OPT_ERGO_MATCHED_COMMIT_COLUMNS": "1",
+    "SGLANG_OPT_ERGO_SPARSE_VERIFY_MASK": "1",
+    "SGLANG_OPT_ERGO_UP_RELU2_TP8_MID": "1",
+    "SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT": "0",
     "SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1",
     "SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT": "1",
     "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER": "1",
@@ -66,6 +73,7 @@ ENV = {
     "SGLANG_HICACHE_SWA_HOST_RATIO",
     "SGLANG_OPT_BQV_VERIFY",
     "SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS",
+    "SGLANG_OPT_ERGO_BCG_QK_MIN_TOKENS",
     "SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS",
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
     "SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV",
@@ -109,6 +117,15 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             check(4095 in buckets, "SP graph needs a bucket just below peer exchange")
     else:
         check("cuda-graph-bs-prefill" not in args, "explicit buckets require SP graph")
+    decode = args.get("cuda-graph-bs-decode")
+    if decode is not None:
+        check(
+            isinstance(decode, list)
+            and all(type(b) is int and b > 0 for b in decode)
+            and decode == sorted(set(decode))
+            and decode[-1] == args.get("cuda-graph-max-bs-decode"),
+            "decode graph sizes must be ordered and end at the decode graph limit",
+        )
     extra = patch.keys() & FEATURES.keys()
     original = {"SGLANG_OPT_ERGO_PE_PRUNE_FC2", "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP"}
     pe = bool(patch.keys() & (PE8.keys() - original))
@@ -123,13 +140,15 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     if "ERGO_DG_GRID_COMBINE" in extra:
         check(
             not pe and "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER" in extra
-            and args["max-running-requests"] == 64
+            and 64 <= args["max-running-requests"] <= 80
             and args["speculative-dspark-block-size"] == 7
             and args["moe-a2a-backend"] == "megamoe"
             and env.get("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M") == "19"
             and env.get("SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK") == "3840",
-            "grid combine requires the TP8 C64 recipe",
+            "grid combine requires the TP8 C64-C80 recipe",
         )
+    if "SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL" in extra:
+        check("SGLANG_OPT_DSPARK_TP_TOP_P" in extra, "local top-p requires TP top-p")
     if pe:
         check(all(patch.get(k) == v for k, v in PE8.items()), "incomplete PE8 settings")
         check(

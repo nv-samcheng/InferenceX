@@ -147,6 +147,39 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(twin["official"], colocated["official"])
         self.assertFalse(twin["dedicated_client"])
 
+    def test_compe_points(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        for key, conc in (("tp8c72ekcolo", 72), ("tp8c76ekcolo", 76), ("tp8c72fqcolo", 72)):
+            cfg = resolve(IX, key, points[key], "0" * 40)
+            args = cfg["official"]["roles"]["agg"]["args"]
+            self.assertEqual(cfg["client_env"]["CONC"], str(conc))
+            self.assertEqual(args["max-running-requests"], conc)
+            self.assertEqual(args["cuda-graph-bs-decode"][-1], conc)
+            self.assertFalse(cfg["dedicated_client"])
+            self.assertEqual((cfg["nodes"], cfg["physical_gpus"]), (2, 8))
+
+        def no_tp_top_p(p):
+            del p["env"]["SGLANG_OPT_DSPARK_TP_TOP_P"]
+
+        def mid_off(p):
+            p["env"]["SGLANG_OPT_ERGO_UP_RELU2_TP8_MID"] = "0"
+
+        def grid_at_c96(p):
+            p["args"].update({"max-running-requests": 96, "cuda-graph-max-bs-decode": 96})
+            p["args"]["cuda-graph-bs-decode"].append(96)
+
+        def unordered_decode(p):
+            p["args"]["cuda-graph-bs-decode"].reverse()
+
+        def decode_past_limit(p):
+            p["args"]["cuda-graph-bs-decode"].append(80)
+
+        for change in (no_tp_top_p, mid_off, grid_at_c96, unordered_decode, decode_past_limit):
+            bad = copy.deepcopy(points["tp8c72ekcolo"])
+            change(bad)
+            with self.assertRaises(ValueError, msg=change.__name__):
+                resolve(IX, "tp8c72ekcolo", bad, "0" * 40)
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
