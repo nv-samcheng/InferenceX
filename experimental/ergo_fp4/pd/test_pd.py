@@ -138,6 +138,14 @@ class PdTest(unittest.TestCase):
         self.assertEqual([w["nodes"] for w in layout["workers"]], [HOSTS[:1], HOSTS[1:]])
         self.assertEqual((layout["router"]["host"], layout["client"]), (HOSTS[0], HOSTS[2]))
         self.assertEqual(layout["physical_gpus"], 12)
+        points = yaml.safe_load((RECIPE / "points.yaml").read_text())
+        spec = yaml.safe_load((HERE / "points.yaml").read_text())[POINT]
+        spread_cfg = resolve_pd(IX, POINT, dict(spec, client={"dedicated": True}), points, "0" * 40)
+        self.assertEqual(spread_cfg["official"]["benchmark"]["placement"], {"node": "dedicated"})
+        self.assertNotEqual(
+            spread_cfg["client_env"]["RECIPE_FINGERPRINT"],
+            self.config["client_env"]["RECIPE_FINGERPRINT"],
+        )
         dedicated = dict(self.config, dedicated_client=True, nodes=4)
         spread = assign(dedicated, HOSTS + ["nvl72a-T04"], ADDRESSES.__getitem__)
         self.assertEqual(spread["client"], "nvl72a-T04")

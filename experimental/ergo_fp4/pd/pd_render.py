@@ -266,6 +266,8 @@ def resolve_pd(
     size_decode_gathers(roles["decode"])
     dedicated = spec.get("client", {}).get("dedicated", False)
     check(type(dedicated) is bool, "client.dedicated must be true or false")
+    if dedicated:
+        recipe["benchmark"]["placement"] = {"node": "dedicated"}
     cli_env = dict(
         env,
         TOKENIZER="/path/to/Ergo",
