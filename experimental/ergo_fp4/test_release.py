@@ -92,7 +92,7 @@ class OverlayTest(Scratch):
                     render.deepgemm_overlay(name, {})
 
     def test_selection_changes_fingerprint(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         base = points["tp8c16pgivshortprexor"]
         plain = render.resolve(IX, "tp8c18x", base, REV)
         tuned = render.resolve(
@@ -152,7 +152,7 @@ class ReviewedTest(Scratch):
                 render.reviewed()
 
     def test_superseded_rule(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         patch = copy.deepcopy(points["tp8c16pgivshortprexor"])
         patch["env"]["SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS"] = "32"
         table = 'env: {SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS: ["32"], SGLANG_X: ["1"]}\n'
@@ -168,7 +168,7 @@ class ReviewedTest(Scratch):
                 render.reviewed()
 
     def test_moved_prefill_thresholds(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         patch = copy.deepcopy(points["tp8c32peerspg"])
         sp = "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS"
         peer = "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS"

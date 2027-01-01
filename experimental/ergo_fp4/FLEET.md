@@ -4,47 +4,11 @@
 
 | Point | Clients | Layout | Serving GPUs | Allocated GPUs | Golden AL |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `fleetc22draftpool` | 22 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc22plainpool` | 22 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc22spfpool` | 22 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc23draftpool` | 23 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc23spfpool` | 23 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc24draftpool` | 24 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc36openleast` | 36 | 6x agg TP8 EP8 | 48 | 52 | 4.07 |
-| `fleetc36openpool` | 36 | 6x agg TP8 EP8 | 48 | 52 | 4.07 |
-| `fleetc40openpool` | 40 | 7x agg TP8 EP8 | 56 | 60 | 4.07 |
-| `fleetc16cappool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc16draftpool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc16fastpool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc17fastpool` | 17 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc25cappool` | 25 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
-| `fleetc25fastopen` | 25 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
-| `fleetc34draftopen` | 34 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc34poolopen` | 34 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc36draftopen` | 36 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc36fastopen` | 36 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc36poolopen` | 36 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc42hybdp` | 42 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
-| `fleetc44hybdp` | 44 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
-| `fleetc52draftpool` | 52 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc52plainpool` | 52 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc76dpfour` | 76 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc76widepd` | 76 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc102sparsepd` | 102 | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 4.07 |
-| `fleetc136densepd` | 136 | 1x prefill TP8 EP8 + 4x decode TP8 EP8 | 40 | 44 | 4.07 |
-| `fleetc140dpfour` | 140 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc160dpfour` | 160 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
-| `fleetc47ivpool` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc47sparsepool` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc47spfpool` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc48sparsepool` | 48 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc70splitpd` | 70 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
-| `fleetc74splitpd` | 74 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
-| `fleetc182widepd` | 182 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
-| `fleetc190widepd` | 190 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
-| `fleetc190pd` | 190 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc196pd` | 196 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc208pdwindow` | 208 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc24gatepool` | 24 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc17gatepool` | 17 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
+| `fleetc43gatepool` | 43 | 4x agg TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc21gatepool` | 21 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc37stockpool` | 37 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
 <!-- points -->
 
 ## Recipe format
@@ -53,18 +17,18 @@
 fleetc40example:
   roles:
     prefill:
-      base: tp8c32peerspg
+      base: tp8c36eageriv
       workers: 1
-      args: {speculative-dspark-block-size: 6, disable-decode-cuda-graph: true}
+      args: {disable-decode-cuda-graph: true}
     decode:
-      base: tp8c8pepre
-      workers: 3
-      args: {speculative-dspark-block-size: 6, disable-prefill-cuda-graph: true}
-  router: {kind: custom, module: pd_admission, params: {cap: 4}}
+      base: tp8c36eageriv
+      workers: 2
+      args: {disaggregation-decode-enable-radix-cache: true}
+  router: {kind: sgl-router, args: [--decode-policy, power_of_two]}
   client: dedicated
 ```
 
-Each role starts from a recipe in [points.yaml](points.yaml) and applies explicit `args` and `env` overrides. `null` removes a setting. `deepgemm` selects a pinned overlay for that role. Besides the settings admitted for single workers, a role may set its parallelism, cache and disaggregation plumbing, listed in [fleet_render.py](fleet_render.py). Disaggregated roles get Mooncake transfer over multi-node NVLink. All roles share one DSpark depth and one attention tensor-parallel width. Precision and acceptance controls stay locked.
+Each role starts from a recipe in [points.yaml](points.yaml) and applies explicit `args` and `env` overrides. `null` removes a setting. `deepgemm` selects a pinned overlay for that role. Besides the settings admitted for single workers, a role may set its parallelism, cache and disaggregation plumbing, listed in [fleet_render.py](fleet_render.py). Disaggregated roles get Mooncake transfer over multi-node NVLink. All roles share one DSpark depth and one attention tensor-parallel width. Precision and acceptance controls stay locked. [exact.py](exact.py) checks every role against its template, and all roles must use templates of one family.
 
 At launch the values `{HOST_IP}`, `{HEAD_IP}`, `{WORKER}`, `{KV_MASTER}`, `{ROUTER_NOTIFY}` and `{DECODE_HOSTS}` are replaced by the addresses of that placement. `{DECODE_HOSTS}` is the share of decode hosts assigned to a prefill worker.
 

@@ -553,15 +553,27 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     )
 
 
+def stock_role(ix: Path, template: str) -> tuple[str, dict[str, Any]]:
+    config = resolve(ix, template, {"template": template}, "0" * 40)
+    return template, config["official"]
+
+
 def resolve_point(ix: Path, point: str, revision: str) -> dict[str, Any]:
-    """Resolve a catalogued single-worker or fleet point."""
+    """Resolve a catalogued single-worker or fleet point that keeps its template's arithmetic."""
+    import exact
+
+    points = yaml.safe_load((HERE / "points.yaml").read_text())
     if point.startswith("fleetc"):
         import fleet_render
 
         fleets = yaml.safe_load((HERE / "fleet.yaml").read_text()) or {}
-        return fleet_render.resolve(ix, point, fleets[point], revision)
-    points = yaml.safe_load((HERE / "points.yaml").read_text())
-    return resolve(ix, point, points[point], revision)
+        config = fleet_render.resolve(ix, point, fleets[point], revision)
+        used = {r: points[s["base"]]["template"] for r, s in fleets[point]["roles"].items()}
+    else:
+        config = resolve(ix, point, points[point], revision)
+        used = {"agg": points[point]["template"]}
+    exact.check_point(config, {r: stock_role(ix, t) for r, t in used.items()})
+    return config
 
 
 def main() -> None:

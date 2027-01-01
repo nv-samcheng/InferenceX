@@ -1,0 +1,142 @@
+# Settings by which a deployable recipe may differ from its official template.
+# exact.py refuses every other difference. DeepGEMM overlays use the key `deepgemm`.
+
+# Templates in one family compute identically.
+families:
+  tp8c1: tp8-flashinfer
+  tp8c14: tp8-megamoe
+  tp8c24: tp8-megamoe
+  tp8c36: tp8-megamoe
+  tp4c36: tp4-megamoe
+  tp4c56: tp4-megamoe
+
+# Stock settings that decide which requests run together, how batches are padded, where
+# bytes are stored, or how the host runs. The reference uses the same values.
+free:
+  settings:
+    - max-running-requests
+    - prefill-decode-interval
+    - prefill-decode-interval-min-bs
+    - min-free-slots-delay
+    - prefill-max-requests
+    - shortest-prefill-aging-factor
+    - cuda-graph-max-bs-decode
+    - cuda-graph-bs-decode
+    - disable-attn-tp-gather
+    - disable-prefill-cuda-graph
+    - cuda-graph-max-bs-prefill
+    - cuda-graph-bs-prefill
+    - mem-fraction-static
+    - swa-full-tokens-ratio
+    - enable-hierarchical-cache
+    - hicache-size
+    - hicache-ratio
+    - hicache-write-policy
+    - hicache-storage-prefetch-policy
+    - hicache-storage-backend-extra-config
+    - strip-thinking-cache
+    - disaggregation-bootstrap-port
+    - disaggregation-decode-enable-radix-cache
+    - disaggregation-decode-radix-cache-prompt-only
+    - disaggregation-decode-extra-slots
+    - disaggregation-decode-first-token-stream
+    - tokenizer-worker-num
+    - watchdog-timeout
+    - log-level
+    - decode-log-interval
+    - SGLANG_HICACHE_SWA_HOST_RATIO
+    - SGLANG_DISABLE_THP
+    - SGLANG_SET_CPU_AFFINITY
+    - SGLANG_OPT_FREEZE_ENV_READS
+    - SGLANG_OPT_SCHEDULER_SHM_SYNC
+    - SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST
+    - SGLANG_OPT_SCHEDULER_SHM_SYNC_LEADER_TCP
+    - SGLANG_ERGO_TOKEN_CACHE_MAX_TOKENS
+    - SGLANG_TIMEOUT_KEEP_ALIVE
+    - SGLANG_MOONCAKE_CUSTOM_MEM_POOL
+    - SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE
+    - SGLANG_DISAGGREGATION_THREAD_POOL_SIZE
+    - SGLANG_DISAGGREGATION_QUEUE_SIZE
+  role_settings:
+    prefill: [disable-decode-cuda-graph]
+  pattern: '(MC|MOONCAKE)_[A-Z0-9_]+|SGLANG_DISAGGREGATION_[A-Z_]*TIMEOUT'
+  choices:
+    schedule-policy: [fcfs, lpm, shortest-prefill-first]
+    cuda-graph-backend-prefill: [breakable]
+    speculative-dspark-block-size: [1, 2, 3, 4, 5, 6, 7, 8]
+    disaggregation-mode: [prefill, decode]
+    disaggregation-transfer-backend: [mooncake]
+    hicache-storage-backend: [mooncake]
+    hicache-io-backend: [kernel]
+    hicache-mem-layout: [page_first]
+  # Shorter chunks over a long prefix can move prefill attention to the generation kernel.
+  minimum: {chunked-prefill-size: 4096, max-prefill-tokens: 4096}
+  maximum: {stream-interval: 20}
+  # Sizes of copy buffers that the template already enables.
+  capacity: [SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS, SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS]
+
+# Runtime options of the pinned server shown to give bitwise-identical results to the
+# unmodified component. Each rule may restrict values, families, roles, DSpark depths,
+# verify rows (batch x (depth + 1)) and required companion settings.
+exact:
+  SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR:
+    values: ['1']
+    families: [tp8-megamoe]
+    evidence: Same summation order as the stock router. Raw-bit parity on GB300 over 38 input panels and 32 layers.
+  SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE:
+    values: ['1']
+    families: [tp8-megamoe]
+    evidence: Same arithmetic as the stock gate and dispatch. 460 raw-bit comparisons on GB300, including every BF16 pattern and ties.
+  SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS:
+    values: ['1']
+    families: [tp8-megamoe, tp8-flashinfer]
+    depths: [6, 7]
+    max_rows: 112
+    evidence: Zero differing 16-bit words up to 112 rows, on eight ranks and with production weights. Results differ from 119 rows.
+  SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH:
+    values: ['8']
+    families: [tp8-megamoe]
+    depths: [7]
+    evidence: Zero of 1.87e9 differing 16-bit words in 250 cases, including boundary prefixes and graph replay.
+  SGLANG_OPT_ERGO_UP_RELU2_TP8_M16:
+    values: ['1']
+    families: [tp8-megamoe]
+    evidence: Same 256-wide K reduction. Zero of 3.57e9 differing bytes over 63 layers in eager and graph execution.
+  SGLANG_ERGO_LONG_TEXT_THREADS:
+    values: ['4']
+    evidence: Text is split only at boundaries that no merge crosses, for the pinned tokenizer. Token ids equal serial encoding.
+  SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS:
+    values: ['64']
+    evidence: Cache admission threshold. Cached token ids equal fresh encodings.
+  SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER:
+    values: ['1']
+    evidence: Builds the same module earlier and leaves dispatch unchanged.
+  SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT:
+    values: ['1']
+    evidence: Builds the same module earlier.
+  SGLANG_LOG_ERGO_NATIVE_LIMITS:
+    values: ['1']
+    evidence: Logging only.
+  enable-unified-cache-external-linker:
+    values: [true]
+    requires:
+      unified-cache-external-linker-backend: mooncake
+    with: [unified-cache-external-linker-config]
+    evidence: Copies full-attention, sliding-window and draft KV pages unchanged. 1,127 page reads matched the checksum written. A restore needs the full sliding window and every draft page.
+  unified-cache-external-linker-backend:
+    values: [mooncake]
+    requires: {enable-unified-cache-external-linker: true}
+    evidence: Companion setting of the direct linker.
+  unified-cache-external-linker-config:
+    requires: {enable-unified-cache-external-linker: true}
+    must: [load_mode, prefetch_policy]
+    keys:
+      load_mode: [prefetch]
+      prefetch_policy: [wait_complete]
+      enable_group_semantics: [false]
+      linker_load_threads: '\d+'
+      linker_prefetch_chunk_pages: '\d+'
+      linker_offload_chunk_pages: '\d+'
+      linker_swa_tail_pages: [8]
+      linker_trace: [true, false]
+    evidence: Companion setting of the direct linker. Transfers finish before the request runs.

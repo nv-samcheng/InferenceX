@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from render import GRID, POINT, resolve, superseded
+from render import POINT, resolve, superseded
 from server import mode_env, simulation
 
 HERE = Path(__file__).resolve().parent
@@ -16,7 +16,7 @@ GOLDEN = {1: "1.85", 2: "2.52", 3: "3.06", 4: "3.44", 5: "3.73", 6: "3.96", 7: "
 
 class RecipeTest(unittest.TestCase):
     def test_expert_mismatch(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         replica = "tp8c16pgivshortprexor"
         for changes, message in [
             ({"SGLANG_OPT_ERGO_PE_T16": "1"}, "T16 requires"),
@@ -31,7 +31,7 @@ class RecipeTest(unittest.TestCase):
                 resolve(IX, replica, option, "0" * 40)
 
     def test_replica_prefill_vote_threshold(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         key = "tp8c16pgivshortprexor"
         for rows in (2047, 4095, 4096, 6144):
             with self.subTest(rows=rows):
@@ -49,7 +49,7 @@ class RecipeTest(unittest.TestCase):
             resolve(IX, key, option, "0" * 40)
 
     def test_tall_expert_dispatch_and_curve(self) -> None:
-        options = yaml.safe_load((HERE / "points.yaml").read_text())
+        options = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         for base, variant in [
             ("tp8c4pehost", "tp8c4pehosttallseven"),
             ("tp8c4pehostsix", "tp8c4pehosttallsix"),
@@ -66,7 +66,7 @@ class RecipeTest(unittest.TestCase):
                     self.assertEqual(a, b)
 
     def test_extensions_preserve_traffic(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         for control, treatment in [
             ("tp8c4fastshort", "tp8c4pe"),
             ("tp8c8fastshort", "tp8c8pe"),
@@ -79,7 +79,7 @@ class RecipeTest(unittest.TestCase):
             self.assertNotEqual(a["client_env"]["RECIPE_FINGERPRINT"], b["client_env"]["RECIPE_FINGERPRINT"])
 
     def test_one_client_persistent_experts(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         expected = copy.deepcopy(points["tp8c4pepre"])
         expected["args"]["max-running-requests"] = 3
         expected["args"]["cuda-graph-max-bs-decode"] = 3
@@ -90,7 +90,7 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(cfg["golden_acceptance_length"], "4.07")
 
     def test_sp_graph(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         flag = "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH"
         for control, treatment in [
             ("tp8c16pgivshortpre", "tp8c16pgivspgpre"),
@@ -124,7 +124,7 @@ class RecipeTest(unittest.TestCase):
             resolve(IX, name, patch, "0" * 40)
 
     def test_replicated_shared_expert_graph(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         expected = copy.deepcopy(points["tp8c64spgpre"])
         expected["env"]["SGLANG_ERGO_SP_REPLICATED_SHARED"] = "1"
         self.assertEqual(points["tp8c64spgrep"], expected)
@@ -135,7 +135,7 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(cfg["golden_acceptance_length"], "4.07")
 
     def test_graph_peer_and_cache_controls(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         for control, treatment in [
             ("tp8c64spfswarivshortpre", "tp8c64highivpre"),
             ("tp8c64spgivpre", "tp8c64spghighiv"),
@@ -159,7 +159,7 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(option, points["tp8c32peerswarshort"])
 
     def test_incompatible_settings(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         for point, env in [
             ("tp8c4pe", {"SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1"}),
             ("tp8c8pe", {"SGLANG_OPT_ERGO_PE_RAW_TAIL": "0"}),
@@ -228,16 +228,6 @@ class RecipeTest(unittest.TestCase):
                 self.assertEqual(
                     native, {k: v for k, v in timed.items() if k not in simulation(timed)}
                 )
-                if point.endswith("pre") and conc in GRID:
-                    self.assertEqual(timed["SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER"], "1")
-                    self.assertEqual(
-                        timed.get("SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT"),
-                        "1" if conc == 64 else None,
-                    )
-                    self.assertEqual(
-                        timed.get("SGLANG_LOG_ERGO_NATIVE_LIMITS"),
-                        "1" if conc >= 16 else None,
-                    )
                 # A graph spanning the sequence-parallel threshold can select a
                 # different residual-add kernel from the unmodified prefill path.
                 self.assertNotIn("SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS", timed)
@@ -267,7 +257,7 @@ class RecipeTest(unittest.TestCase):
                         self.assertGreaterEqual(int(timed[key]), cap * positions)
 
     def test_reject_stale_fingerprint(self) -> None:
-        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
         point = "tp8c8fastshort"
         base = resolve(IX, point, points[point], "0" * 40)
         for mode in ("agentx", "native"):

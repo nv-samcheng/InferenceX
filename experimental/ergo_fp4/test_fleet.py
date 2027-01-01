@@ -59,7 +59,8 @@ POOL = {
 
 
 def resolve(patch, point="fleetc20test"):
-    return fleet_render.resolve(IX, point, copy.deepcopy(patch), REV)
+    with mock.patch.object(fleet_render, "CATALOG", "test_fixtures.yaml"):
+        return fleet_render.resolve(IX, point, copy.deepcopy(patch), REV)
 
 
 def counters(role, requests, tokens=0, steps=0):
@@ -91,7 +92,7 @@ class RenderTest(unittest.TestCase):
     def test_committed(self):
         for point, patch in (yaml.safe_load((HERE / "fleet.yaml").read_text()) or {}).items():
             with self.subTest(point=point):
-                server.check_fingerprint(resolve(patch, point))
+                server.check_fingerprint(fleet_render.resolve(IX, point, patch, REV))
 
     def test_disaggregated(self):
         cfg = resolve(PD)

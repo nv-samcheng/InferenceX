@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 POINT = re.compile(r"fleetc([1-9][0-9]{0,3})[a-z]*")
 Json = dict[str, Any]
 MAX_HOSTS = 18
+CATALOG = "points.yaml"
 # Worker geometry and cache plumbing that a fleet role may set directly.
 FLEET_ARGS = {
     "tensor-parallel-size",
@@ -320,7 +321,7 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
         "fleet roles are agg, or prefill and decode",
     )
     disagg = names != ["agg"]
-    catalog = yaml.safe_load((HERE / "points.yaml").read_text())
+    catalog = yaml.safe_load((HERE / CATALOG).read_text())
     bases, roles, overlays = {}, {}, {}
     for name in names:
         spec = patch["roles"][name]

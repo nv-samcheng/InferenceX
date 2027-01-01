@@ -21,60 +21,36 @@ One GB300 run must meet all four conditions of an MI355X row. The run may use a 
 
 ## Selected deployments
 
-These experiments were catalogued before the first deployment of this revision. A target may list several candidates, and only some of them need to be deployed. Routing and scheduling use general-purpose policies without per-target latency targets or tail budgets. An entry in this table makes no performance claim.
+These experiments were catalogued before the first deployment of this revision. A target may list several candidates, and only some of them need to be deployed. The first entry of each target is the primary candidate. Every candidate keeps the arithmetic of its official template, as described in [README.md](README.md#bitwise-identity). Routing and scheduling use general-purpose policies without per-target latency targets or tail budgets. An entry in this table makes no performance claim.
 
 | MI355X target | Clients | Point | Layout | Serving GPUs | Reserved GPUs | DSpark block | Golden AL |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | 22 | `fleetc22draftpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 1 | 22 | `fleetc22plainpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 1 | 22 | `fleetc22spfpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 1 | 23 | `fleetc23draftpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 1 | 23 | `fleetc23spfpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 1 | 24 | `fleetc24draftpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 1 | 36 | `fleetc36openleast` | 6x agg TP8 EP8 | 48 | 52 | 7 | 4.07 |
-| 1 | 36 | `fleetc36openpool` | 6x agg TP8 EP8 | 48 | 52 | 7 | 4.07 |
-| 1 | 40 | `fleetc40openpool` | 7x agg TP8 EP8 | 56 | 60 | 7 | 4.07 |
-| 4 | 16 | `fleetc16cappool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 4 | 16 | `fleetc16draftpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 4 | 16 | `fleetc16fastpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 4 | 17 | `fleetc17fastpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 4 | 25 | `fleetc25cappool` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
-| 4 | 25 | `fleetc25fastopen` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
-| 4 | 34 | `fleetc34draftopen` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 4 | 34 | `fleetc34poolopen` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 4 | 36 | `fleetc36draftopen` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 4 | 36 | `fleetc36fastopen` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 4 | 36 | `fleetc36poolopen` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 8 | 15 | `tp8c15plainfour` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 8 | 15 | `tp8c15plainfourlong` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 8 | 15 | `tp8c15plainfourshort` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 8 | 42 | `fleetc42hybdp` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.07 |
-| 8 | 44 | `fleetc44hybdp` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.07 |
-| 8 | 52 | `fleetc52draftpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 8 | 52 | `fleetc52plainpool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 8 | 76 | `fleetc76dpfour` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 8 | 76 | `fleetc76widepd` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 16 | 24 | `tp8c24plainfcfs` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 24 | `tp8c24plainseven` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 24 | `tp8c24plainsix` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 24 | `tp8c24plainsixctl` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 25 | `tp8c25plainsix` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 47 | `fleetc47ivpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 16 | 47 | `fleetc47sparsepool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 16 | 47 | `fleetc47spfpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 16 | 48 | `fleetc48sparsepool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 16 | 70 | `fleetc70splitpd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.07 |
-| 16 | 74 | `fleetc74splitpd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.07 |
-| 16 | 102 | `fleetc102sparsepd` | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 7 | 4.07 |
-| 16 | 136 | `fleetc136densepd` | 1x prefill TP8 EP8 + 4x decode TP8 EP8 | 40 | 44 | 7 | 4.07 |
-| 16 | 140 | `fleetc140dpfour` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 16 | 160 | `fleetc160dpfour` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
-| 32 | 182 | `fleetc182widepd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 8 | 4.28 |
-| 32 | 190 | `fleetc190widepd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 8 | 4.28 |
-| 64 | 94 | `tp8c94stackd` | TP8 EP8 | 8 | 12 | 8 | 4.28 |
-| 64 | 190 | `fleetc190pd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 64 | 196 | `fleetc196pd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 64 | 208 | `fleetc208pdwindow` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 1 | 1 | `tp8c1off` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 4 | 4 | `tp8c4gatetile` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 4 | 4 | `tp8c4host` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 4 | 4 | `tp8c4fastshort` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 4 | 24 | `fleetc24gatepool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
+| 4 | 17 | `fleetc17gatepool` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
+| 8 | 10 | `tp8c10gatefour` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 8 | 10 | `tp8c10gatesoon` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 8 | 9 | `tp8c9gatefour` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 8 | 10 | `tp8c10four` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 8 | 8 | `tp8c8gateshortpre` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 8 | 43 | `fleetc43gatepool` | 4x agg TP8 EP8 | 32 | 36 | 7 | 4.07 |
+| 8 | 21 | `fleetc21gatepool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 16 | 17 | `tp8c17stockmin` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 17 | `tp8c17cfgeight` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 17 | `tp8c17cfgsoon` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 17 | `tp8c17gateeight` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 17 | `tp8c17off` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 37 | `fleetc37stockpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 16 | 16 | `tp8c16pgivshortpre` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 32 | 36 | `tp8c36stockiv` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 32 | 36 | `tp8c36ivsixteen` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 32 | 36 | `tp8c36eageriv` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 64 | 64 | `tp8c64highivpre` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 64 | 68 | `tp8c68highivpre` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 64 | 64 | `tp8c64spfswarivshortpre` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
 
 Preserve all trials, including failed ones. Identify any alternate selected after observing results. Lock one full recipe fingerprint and the three source revisions for each selected point, then repeat the [clean build](SOURCE_BUILD.md), timed deployment and native validation from a new directory. Retain both trial records and count only levels reached on both runs for the same MI355X target.
 
