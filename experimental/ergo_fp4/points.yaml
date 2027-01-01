@@ -2189,3 +2189,41 @@ tp8c76fccolo:
     SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS: '513'
     SGLANG_OPT_ERGO_CTX_FA4: '8'
   client: colocated
+tp8c1ficoalcolo:
+  template: tp8c1
+  env:
+    SGLANG_OPT_ERGO_TOP_P_SM103_PLAN: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+    SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER: '1'
+    SGLANG_OPT_ERGO_PE8_COALESCED: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP: '2'
+  client: colocated
+tp8c4tsixunioncolo:
+  template: tp8c14
+  args:
+    max-running-requests: 4
+    cuda-graph-max-bs-decode: 4
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+    speculative-dspark-block-size: 6
+  env:
+    SGLANG_OPT_ERGO_PE8_MEGA: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_WINDOWS: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_L2_AHEAD: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_PDL: '1'
+    SGLANG_OPT_ERGO_PE_PUSH_BOUNDARY: '1'
+    SGLANG_OPT_ERGO_PE_RAW_TAIL: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM: '1'
+    SGLANG_ERGO_LONG_TEXT_THREADS: '4'
+    SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS: '64'
+    SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER: '1'
+    SGLANG_OPT_ERGO_PE_T16: '1'
+  client: colocated

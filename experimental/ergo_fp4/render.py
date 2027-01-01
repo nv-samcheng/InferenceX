@@ -64,6 +64,8 @@ FEATURES = {
     "SGLANG_OPT_ERGO_UP_RELU2_TP8_MID": "1",
     "SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT": "0",
     "SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1",
+    "SGLANG_OPT_ERGO_PE8_COALESCED": "1",
+    "SGLANG_OPT_ERGO_PE_T16": "1",
     "SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT": "1",
     "SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER": "1",
     "SGLANG_OPT_ERGO_SP_FP32_MOE_BLEND": "1",
@@ -171,6 +173,11 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and env.get("SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL") == "1"
             and args["speculative-dspark-block-size"] == 7,
             "draft owner rows require vocabulary-parallel DS7 with local TP top-p",
+        )
+    if extra & {"SGLANG_OPT_ERGO_PE8_COALESCED", "SGLANG_OPT_ERGO_PE_T16"}:
+        check(
+            env.get("SGLANG_OPT_ERGO_PERSISTENT_EXPERTS") == "1",
+            "persistent expert options require persistent experts",
         )
     if "SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL" in extra:
         check("SGLANG_OPT_DSPARK_TP_TOP_P" in extra, "local top-p requires TP top-p")

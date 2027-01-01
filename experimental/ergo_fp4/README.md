@@ -207,6 +207,10 @@ Points ending in `pre` and `tp8c64spghighiv` move top-p plan construction into i
 
 `tp8c72fqcolo` adds `SGLANG_OPT_ERGO_BCG_QK_MIN_TOKENS=1` to `tp8c72ekcolo`. `tp8c76fccolo` adds FlashAttention-4 global-layer context attention (`SGLANG_OPT_ERGO_CTX_FA4=8`, at most eight KV splits) to `tp8c76fbcolo`. Like the stock path, it dequantizes the FP8 E4M3 cache exactly to BF16 and keeps BF16 operands with FP32 softmax and accumulation. Only the tiling and reduction order change. These keys need server pins whose SGLang implements the corresponding options, such as comp E `3c5414326835dc53140d631fa80ff0072a79e275`. V3 does not implement them, so check the pinned source before preparing a release. Every option keeps the original operand and accumulation precision. The local top-p split keeps the full-row FP32 accumulation order. Compare each key against its predecessor at the same client count, and run the native check on the same key.
 
+### Low-concurrency persistent-expert points
+
+`tp8c1ficoalcolo` adds coalesced PE8 expert loads (`SGLANG_OPT_ERGO_PE8_COALESCED=1`) to the one-client persistent-expert recipe. `tp8c4tsixunioncolo` runs four clients at block size 6 with the persistent-expert recipe and the 16-row expert tile (`SGLANG_OPT_ERGO_PE_T16=1`). Both options require persistent experts, and both need server pins that implement them. Both points already place the client on the head serving host, so `client: colocated` leaves their recipe fingerprints unchanged.
+
 To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with Python 3.11 or later as `python3`, and PyYAML.
 
 ```bash

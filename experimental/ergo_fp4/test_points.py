@@ -288,6 +288,28 @@ class RecipeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve(IX, "tp8c76fccolo", bad, "0" * 40)
 
+    def test_low_concurrency_pe_points(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        for key, conc, ds in (("tp8c1ficoalcolo", 1, 7), ("tp8c4tsixunioncolo", 4, 6)):
+            cfg = resolve(IX, key, points[key], "0" * 40)
+            role = cfg["official"]["roles"]["agg"]
+            self.assertEqual(cfg["client_env"]["CONC"], str(conc))
+            self.assertEqual(role["args"]["speculative-dspark-block-size"], ds)
+            self.assertEqual(role["env"]["SGLANG_OPT_ERGO_PERSISTENT_EXPERTS"], "1")
+            self.assertFalse(cfg["dedicated_client"])
+        for key, flag in (
+            ("tp8c1ficoalcolo", "SGLANG_OPT_ERGO_PE8_COALESCED"),
+            ("tp8c4tsixunioncolo", "SGLANG_OPT_ERGO_PE_T16"),
+        ):
+            bad = copy.deepcopy(points[key])
+            bad["env"][flag] = "2"
+            with self.assertRaises(ValueError):
+                resolve(IX, key, bad, "0" * 40)
+        off = copy.deepcopy(points["tp8c4tsixunioncolo"])
+        off["env"]["SGLANG_OPT_ERGO_PERSISTENT_EXPERTS"] = "0"
+        with self.assertRaises(ValueError):
+            resolve(IX, "tp8c4tsixunioncolo", off, "0" * 40)
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
