@@ -2659,7 +2659,7 @@ tp8c96serve:
     SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS: '64'
   deepgemm: grid-combine-local
   client: dedicated
-tp8c48ready:
+tp8c48ready: &ready64
   template: tp8c36
   args:
     max-running-requests: 64
@@ -3054,3 +3054,7 @@ tp8c8fcrows:
     SGLANG_OPT_ERGO_TP_EXPERTS_SCHED: '1'
     SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS: '385'
     SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS: '1'
+
+# Apply the same 64-slot worker at one quarter and one half of the slots.
+tp8c16ready: *ready64
+tp8c32ready: *ready64

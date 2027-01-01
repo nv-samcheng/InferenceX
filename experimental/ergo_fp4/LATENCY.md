@@ -54,3 +54,9 @@ Run these host checks from the source directory set by [SOURCE_BUILD.md](SOURCE_
 python3.11 -IB sglang/test/manual/ergo/test_push_zero_bits.py -v
 python3.11 -IB sgl-nvidia-mega/test/unit/test_ergo_mailbox_bits.py -v
 ```
+
+## Fixed worker at lower offered load
+
+Before collecting the first scores, we selected two follow-ups in case the single-worker load range between 8 and 48 clients needed further measurement. These settings have prior AgentX exposure. The same server runs the 16, 32 and 48 client configurations. The client counts correspond to one quarter, one half and three quarters of the 64 available slots. Actual simultaneous requests and decode occupancy vary over time.
+
+Use `tp8c16ready` and `tp8c32ready` with the same deployment and native checks as `tp8c48ready`. A YAML anchor keeps the complete serving settings identical. Use the 16 and 32 client stock runs as comparisons of whole deployments at the same offered load. Review the TTFT, interactivity, both throughput rates, waiting time and cancellation distributions. A change in load can change batching, cache pressure and the work processed within the fixed duration.

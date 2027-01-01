@@ -15,6 +15,19 @@ GOLDEN = {1: "1.85", 2: "2.52", 3: "3.06", 4: "3.44", 5: "3.73", 6: "3.96", 7: "
 
 
 class RecipeTest(unittest.TestCase):
+    def test_ready_offered_load(self) -> None:
+        options = yaml.safe_load((HERE / "points.yaml").read_text())
+        base = "tp8c48ready"
+        control = resolve(IX, base, copy.deepcopy(options[base]), "0" * 40)
+        for load in (16, 32):
+            point = f"tp8c{load}ready"
+            with self.subTest(point=point):
+                cfg = resolve(IX, point, copy.deepcopy(options[point]), "0" * 40)
+                self.assertEqual(cfg["client_env"]["CONC"], str(load))
+                self.assertEqual(cfg["client_env"]["DURATION"], "3600")
+                for key in ("official", "nodes", "physical_gpus", "dedicated_client", "golden_acceptance_length"):
+                    self.assertEqual(cfg[key], control[key], key)
+
     def test_expert_mismatch(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         replica = "tp8c16pgivshortprexor"
