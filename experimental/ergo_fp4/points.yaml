@@ -3065,3 +3065,7 @@ tp8c8causal:
   env:
     <<: *early_env
     SGLANG_OPT_ERGO_CTX_FA4: '8'
+
+# Offered load below the eight-slot capacity, without changing admission.
+tp8c2early: *early
+tp8c4early: *early

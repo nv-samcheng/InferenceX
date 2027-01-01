@@ -15,6 +15,11 @@ GOLDEN = {1: "1.85", 2: "2.52", 3: "3.06", 4: "3.44", 5: "3.73", 6: "3.96", 7: "
 
 
 class RecipeTest(unittest.TestCase):
+    def test_early_offered_load(self) -> None:
+        settings = yaml.safe_load((HERE / "points.yaml").read_text())
+        for load in (2, 4, 6):
+            self.assertEqual(settings[f"tp8c{load}early"], settings["tp8c8early"])
+
     def test_context_comparison(self) -> None:
         settings = yaml.safe_load((HERE / "points.yaml").read_text())
         base, alt = "tp8c8early", "tp8c8causal"
