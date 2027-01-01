@@ -108,7 +108,6 @@ class PoolTest(unittest.TestCase):
                 "x-correlation-id",
                 "--session-idle-secs",
                 "14400",
-                "--disable-pressure-guard",
             ],
         )
         full = router_argv(self.config, self.layout)
@@ -122,7 +121,7 @@ class PoolTest(unittest.TestCase):
                 changed(router=dict(router, policy="cache_aware")),
                 changed(router=dict(router, **{"session-id-header": "x-request-id"})),
                 changed(router=dict(router, **{"session-idle-secs": 600})),
-                changed(router=dict(router, **{"disable-pressure-guard": False})),
+                changed(router=dict(router, **{"disable-pressure-guard": True})),
                 changed(router={k: v for k, v in router.items() if k != "session-idle-secs"}),
                 changed(router=dict(router, **{"max-running-usage": 0.9})),
             ],

@@ -163,4 +163,3 @@ a8x3c43capfive:
     policy: session_aware
     session-id-header: x-correlation-id
     session-idle-secs: 14400
-    disable-pressure-guard: true

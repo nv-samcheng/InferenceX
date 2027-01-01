@@ -110,14 +110,14 @@ POOL_ARGS = {
     "prefill-decode-interval",
     "prefill-decode-interval-min-bs",
 }
-# Stock session affinity on the conversation header AgentX sends with every turn. A session stays
-# on its worker: the idle timeout outlasts the job and the pressure guard would move a session to a
-# worker without its context.
+# Stock session affinity on the conversation header AgentX sends with every turn. The router's default
+# routing keeps a session on its worker while that worker is admissible, a pool sets no admission
+# limit, and the idle timeout outlasts the job. The image's router refuses pressure-guard flags
+# outside its legacy routing.
 POOL_ROUTER = {
     "policy": "session_aware",
     "session-id-header": "x-correlation-id",
     "session-idle-secs": 14400,
-    "disable-pressure-guard": True,
 }
 
 
@@ -378,7 +378,6 @@ def pool_router_argv(router: dict[str, Any]) -> list[str]:
         router["session-id-header"],
         "--session-idle-secs",
         str(router["session-idle-secs"]),
-        "--disable-pressure-guard",
     ]
 
 

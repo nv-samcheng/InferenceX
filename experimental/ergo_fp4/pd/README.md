@@ -32,8 +32,9 @@ and the prefill-decode interval with its minimum batch. The cap bounds each work
 requests beyond it wait in that worker's queue. Its `router` entry must select the router's stock
 session affinity on the `X-Correlation-ID` header, which AgentX sends with every turn of a
 conversation. Each conversation then stays on one worker and reuses that worker's radix and host
-caches. The idle timeout outlasts the job and the pressure guard is off, because a moved
-conversation would prefill its whole context again on another worker. `a8x3c43capfive` runs three
+caches. The router's default routing keeps a conversation on its worker while that worker is
+admissible, and a pool sets no admission limit, because a moved conversation would prefill its whole
+context again on another worker. The idle timeout outlasts the job. `a8x3c43capfive` runs three
 workers of `tp8c24lowbsixwidecolo` at a cap of five running requests, with decode graphs up to five,
 for the concurrency-8 row.
 
