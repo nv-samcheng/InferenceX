@@ -60,9 +60,9 @@ For points that explicitly set `SGLANG_LOG_ERGO_NATIVE_LIMITS=1`, the head serve
 ```bash
 set -euo pipefail
 diag=experimental/ergo_fp4/diagnostics
-python3.11 -B "$diag/test_native_limits.py"
-python3.11 -B "$diag/native_limits.py" --expected 0 "$TIMED/server.log" "$TIMED/server-rank1.log"
-python3.11 -B "$diag/native_limits.py" --expected 396 "$NATIVE/server.log" "$NATIVE/server-rank1.log"
+python3 -B "$diag/test_native_limits.py"
+python3 -B "$diag/native_limits.py" --expected 0 "$TIMED/server.log" "$TIMED/server-rank1.log"
+python3 -B "$diag/native_limits.py" --expected 396 "$NATIVE/server.log" "$NATIVE/server-rank1.log"
 ```
 
 Expect zero markers in native runs without GPQA. Inspect counts at the cap, unknown finish reasons, requests below the cap with a length stop and any missing, malformed or duplicate markers. A valid count does not establish accuracy, unique question coverage or speculative acceptance. Use the official native report for those checks.
@@ -70,14 +70,14 @@ Expect zero markers in native runs without GPQA. Inspect counts at the cap, unkn
 For offline verification, set `RUN` to the collected native run directory, and `RELEASE` to the matching staged release. Use the Python 3.11 AgentX client environment with the same InferenceX revision. The audit reads existing artifacts without launching inference or rewriting results.
 
 ```bash
-python3.11 -B "$RELEASE/server.py" verify --run-dir "$RUN" --mode native
-PYTHONPATH="$IX_ROOT" python3.11 -B "$RELEASE/quality/quality.py" audit "$RUN"
-(cd "$RUN/quality/eval" && PYTHONPATH="$IX_ROOT" python3.11 -B -m infx.evals.validate_scores \
-  --expected-concs "$(python3.11 -c 'import json; print(json.load(open("meta_env.json"))["conc"])')")
+python3 -B "$RELEASE/server.py" verify --run-dir "$RUN" --mode native
+PYTHONPATH="$IX_ROOT" python3 -B "$RELEASE/quality/quality.py" audit "$RUN"
+(cd "$RUN/quality/eval" && PYTHONPATH="$IX_ROOT" python3 -B -m infx.evals.validate_scores \
+  --expected-concs "$(python3 -c 'import json; print(json.load(open("meta_env.json"))["conc"])')")
 ```
 
 To check a matched pair of deployments, set `TIMED_RUN` to the collected AgentX directory. The comparison verifies both services, their rendered command lines, recipe fingerprints, per-rank build receipts and the native verdict. For source builds, all ranks across both jobs must agree on source commits and archives, Python and image revisions, wheel hashes, installed package file counts and digests, Rust extensions and build script hash. Check the AgentX score and timing window separately.
 
 ```bash
-PYTHONPATH="$IX_ROOT" python3.11 -B "$RELEASE/quality/compare_runs.py" "$TIMED_RUN" "$RUN"
+PYTHONPATH="$IX_ROOT" python3 -B "$RELEASE/quality/compare_runs.py" "$TIMED_RUN" "$RUN"
 ```

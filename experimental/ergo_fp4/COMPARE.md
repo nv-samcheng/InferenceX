@@ -1,6 +1,6 @@
 # Compare Ergo FP4 AgentX scores with MI355X
 
-Run from the InferenceX checkout using Python 3.11. Set `SCORES` to a directory of official InferenceX `*_concN.json` aggregates and `BASE` to one unmodified SGLang aggregate per concurrency. Keep pilot scores in a separate directory.
+Run from the InferenceX checkout using Python 3.11 or later as `python3`. Set `SCORES` to a directory of official InferenceX `*_concN.json` aggregates and `BASE` to one unmodified SGLang aggregate per concurrency. Keep pilot scores in a separate directory.
 
 ```bash
 controls=()
@@ -8,10 +8,10 @@ for file in "${BASE:?}"/*_conc*.json
 do
     controls+=(--baseline "$file")
 done
-python3.11 -B experimental/ergo_fp4/compare.py "${controls[@]}" --require-all --uplift-percent 50 "${SCORES:?}"/*_conc*.json > "$SCORES/comparison.json"
+python3 -B experimental/ergo_fp4/compare.py "${controls[@]}" --require-all --uplift-percent 50 "${SCORES:?}"/*_conc*.json > "$SCORES/comparison.json"
 ```
 
-Add `--any-concurrency` when a score may cover an MI355X row measured at a different client concurrency. Omit the baseline arguments for a numerical comparison against MI355X alone. If supplied, baselines must be unique at each concurrency and cover every measured concurrency. Each run includes its score SHA-256, GPU count, parallelism, four checks per level and improvements against the references. Positive improvement means higher rates or lower TTFT. Exact decimals are JSON strings.
+Add `--any-concurrency` when a score may cover an MI355X row measured at a different client concurrency, for example `python3 -B experimental/ergo_fp4/compare.py --any-concurrency "${controls[@]}" --require-all --uplift-percent 50 "${SCORES:?}"/*_conc*.json`. Omit the baseline arguments for a numerical comparison against MI355X alone. If supplied, baselines must be unique at each concurrency and cover every measured concurrency. Each run includes its score SHA-256, GPU count, parallelism, four checks per level and improvements against the references. Positive improvement means higher rates or lower TTFT. Exact decimals are JSON strings.
 
 The `levels` table reports **independent coverage out of six**. Multiple successes at one concurrency count once per level. `--uplift-percent` selects 0 (default), 30 or 50 for the top-level `uncovered` field and `--require-all` exit status. Incomplete coverage with that flag exits 1 after writing the report.
 

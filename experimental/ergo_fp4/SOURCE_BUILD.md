@@ -1,6 +1,7 @@
 # Rebuild the Amazon Ergo server
 
-Start in an empty directory on the packing host with Bash, Git, Python 3.11 and PyYAML.
+Start in an empty directory on the packing host with Bash, Git, Python 3.11 or later as `python3`,
+and PyYAML.
 Set `IX_SHA` to the **full InferenceX commit ID** reported for the run. Use the exact
 revisions for SGLang and sgl-nvidia-mega from that checkout's [server pins](server_pins.json).
 Compare them with the two reported server commit IDs. Keep all build outputs outside the checkouts.
@@ -14,7 +15,7 @@ umask 077
 export SRC="$PWD"
 [[ $IX_SHA =~ ^[0-9a-f]{40}$ ]]
 export IX_SHA
-branch=ergo-fp4-gb300-36h-v3
+branch=ergo-fp4-gb300-25x2
 git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
     https://github.com/nv-samcheng/InferenceX.git InferenceX
 export IX="$SRC/InferenceX"
@@ -25,7 +26,7 @@ export RECIPE="$IX/experimental/ergo_fp4"
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars IX_SHA SRC IX RECIPE
 for repo in sglang sgl-nvidia-mega; do
-    sha=$(python3.11 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
+    sha=$(python3 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
         "$RECIPE/server_pins.json" "$repo")
     [[ $sha =~ ^[0-9a-f]{40}$ ]]
     git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
@@ -35,7 +36,7 @@ for repo in sglang sgl-nvidia-mega; do
     test "$(git -C "$SRC/$repo" rev-parse HEAD)" = "$sha"
 done
 export BUNDLE="$SRC/artifacts/server-source"
-python3.11 -B "$RECIPE/pack_server.py" "$SRC/sglang" "$SRC/sgl-nvidia-mega" "$BUNDLE"
+python3 -B "$RECIPE/pack_server.py" "$SRC/sglang" "$SRC/sgl-nvidia-mega" "$BUNDLE"
 cat "$BUNDLE/manifest.json"
 ```
 
@@ -54,7 +55,7 @@ check_env_vars IX_SHA SRC IX RECIPE
 test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
 mkdir "$SRC/baseline"
 for repo in sglang sgl-nvidia-mega; do
-    sha=$(python3.11 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
+    sha=$(python3 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
         "$RECIPE/baseline_pins.json" "$repo")
     [[ $sha =~ ^[0-9a-f]{40}$ ]]
     stock="$SRC/baseline/$repo"
@@ -65,7 +66,7 @@ for repo in sglang sgl-nvidia-mega; do
     test "$(git -C "$stock" rev-parse HEAD)" = "$sha"
 done
 export BASELINE_BUNDLE="$SRC/artifacts/baseline-source"
-python3.11 -B "$RECIPE/pack_server.py" "$SRC/baseline/sglang" \
+python3 -B "$RECIPE/pack_server.py" "$SRC/baseline/sglang" \
     "$SRC/baseline/sgl-nvidia-mega" "$BASELINE_BUNDLE" --baseline
 cat "$BASELINE_BUNDLE/manifest.json"
 ```

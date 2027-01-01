@@ -105,6 +105,8 @@ SGLang retains its device visibility.
 
 Run once for each mode on the submission host. Where a site lease manager is required, pass the
 same `sbatch` arguments through that manager with the recorded job name and lease comment.
+If the manager sets the job name itself and rejects `--job-name` in the forwarded arguments,
+remove that option and give the manager the same name.
 Use the site's authorized submission mechanism. Do not submit both ways.
 Keep `exec` in `--wrap` so a batch-shell TERM reaches the process with the cleanup trap.
 Preserve `events.log`, `cleanup.log` and `exit` for every attempt. A forced interruption
@@ -529,7 +531,7 @@ for d in "$TIMED_RUN" "$NATIVE_RUN"; do
     for f in exit controller.status client.status; do test "$(cat "$d/$f")" = 0; done
 done
 (cd "$TIMED_RUN/client" && sha256sum --quiet -c SHA256SUMS)
-PYTHONPATH="$IX/inferencex-e2e" python3.11 -B "$RECIPE/quality/compare_runs.py" \
+PYTHONPATH="$IX/inferencex-e2e" python3 -B "$RECIPE/quality/compare_runs.py" \
     "$TIMED_RUN" "$NATIVE_RUN"
 ```
 

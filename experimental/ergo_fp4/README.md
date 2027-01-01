@@ -207,26 +207,26 @@ Points ending in `pre` and `tp8c64spghighiv` move top-p plan construction into i
 
 `tp8c72fqcolo` adds `SGLANG_OPT_ERGO_BCG_QK_MIN_TOKENS=1` to `tp8c72ekcolo`. These keys need server pins whose SGLang implements the corresponding options, such as comp E `3c5414326835dc53140d631fa80ff0072a79e275`. V3 does not implement them, so check the pinned source before preparing a release. Every option keeps the original operand and accumulation precision. The local top-p split keeps the full-row FP32 accumulation order. Compare each key against its predecessor at the same client count, and run the native check on the same key.
 
-To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with Python 3.11 and PyYAML.
+To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with Python 3.11 or later as `python3`, and PyYAML.
 
 ```bash
 set -eo pipefail
 source inferencex-e2e/benchmarks/check_env.sh
 check_env_vars POINT_BASE REPORT
 export PYTHONPATH="$PWD/inferencex-e2e"
-python3.11 -B experimental/ergo_fp4/render.py "$PWD" "$POINT_BASE" "$REPORT"
-python3.11 -B experimental/ergo_fp4/test_points.py
-python3.11 -B experimental/ergo_fp4/test_compare.py
-(cd experimental/ergo_fp4 && python3.11 -B -m unittest test_attest)
+python3 -B experimental/ergo_fp4/render.py "$PWD" "$POINT_BASE" "$REPORT"
+python3 -B experimental/ergo_fp4/test_points.py
+python3 -B experimental/ergo_fp4/test_compare.py
+(cd experimental/ergo_fp4 && python3 -B -m unittest test_attest)
 ```
 
 ## Prepare the build inputs
 
 1. Follow [SOURCE_BUILD.md](SOURCE_BUILD.md) in an empty working directory. Use the reported InferenceX SHA and its two locked server revisions. Keep the resulting environment variables and fresh checkouts.
 2. Set `R` to a new absolute shared directory mounted on all job hosts. Set `BUILD` to an empty absolute local build directory on a networked Linux ARM64 host with Python 3.11 or later, GCC, curl and GNU tar. Use local storage for package installation and trace preparation. Set `IX` and `RECIPE` on this host to the same clean checkout and recipe directory. Keep the build outputs outside the repositories.
-3. Import the image from [RUN_ON_SLURM.md](RUN_ON_SLURM.md) on ARM64 with Enroot and provide the pinned target and draft checkpoints. The image import below pins the Linux ARM64 child manifest of that image index. The job needs four GB300 GPUs per host in a single NVL72 segment.
+3. Import the image from [RUN_ON_SLURM.md](RUN_ON_SLURM.md) on ARM64 with Enroot and provide the pinned target and draft checkpoints. If the login host has no Enroot, run the block below inside a CPU-partition job on an ARM64 node. Use node-local storage such as `/tmp` for `BUILD` where `/raid` is not writable. The image import below pins the Linux ARM64 child manifest of that image index. The job needs four GB300 GPUs per host in a single NVL72 segment.
 
-Run on the ARM64 host. For offline trace preparation, set `WEKA_ARCHIVE` to a previously verified `weka-resolved.tar` and `WEKA_DIGEST` to its SHA-256. This option regenerates all processed Arrow files from the original Hub snapshot. With both variables unset the script fetches the pinned revision. The client uses CPython 3.11.18, AgentX-Harness 1.0.14 and the pinned dependency set in [requirements-client.txt](requirements-client.txt). The installer checks the entire package list against that lock. The dataset preparer verifies the SHA-256 of the uncapped Weka source, the count of 393 sessions, their order and the digest of every processed Arrow shard. The preparer uses the pinned datasets JSON codec and the original chunk boundaries to handle individual records exceeding the PyArrow JSON reader limit. Reuse the same validated trace snapshot across points.
+Run on the ARM64 host. For offline trace preparation, set `WEKA_ARCHIVE` to a previously verified `weka-resolved.tar` and `WEKA_DIGEST` to its SHA-256. This option regenerates all processed Arrow files from the original Hub snapshot. With both variables unset the script fetches the pinned revision. Prefer the archive for repeat preparations, because anonymous Hub downloads from a shared egress address can be rate limited. The client uses CPython 3.11.18, AgentX-Harness 1.0.14 and the pinned dependency set in [requirements-client.txt](requirements-client.txt). The installer checks the entire package list against that lock. The dataset preparer verifies the SHA-256 of the uncapped Weka source, the count of 393 sessions, their order and the digest of every processed Arrow shard. The preparer uses the pinned datasets JSON codec and the original chunk boundaries to handle individual records exceeding the PyArrow JSON reader limit. Reuse the same validated trace snapshot across points.
 
 ```bash
 set -eo pipefail
@@ -277,9 +277,9 @@ else
 fi
 test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
 export PYTHONPATH="$IX/inferencex-e2e"
-python3.11 -c 'import yaml'
+python3 -c 'import yaml'
 for mode in agentx native; do
-    python3.11 -B "$RECIPE/prepare_release.py" "$POINT_BASE" "$mode" "$bundle" \
+    python3 -B "$RECIPE/prepare_release.py" "$POINT_BASE" "$mode" "$bundle" \
         "$R/integration/$IX_SHA/client/runtime.sha256" "$R/integration/$IX_SHA/inputs/weka.sha256" "$R/scripts/$GEN"
 done
 for key in "${POINT_BASE}final" "${POINT_BASE}quality"; do
@@ -287,7 +287,7 @@ for key in "${POINT_BASE}final" "${POINT_BASE}quality"; do
 done
 ```
 
-The packing host needs Python 3.11 with PyYAML (tested with 6.0.2). Review each `reference/$key.json` for the fully resolved rank environment, topology, golden acceptance, template overrides and expected AgentX command. The standalone recipe fingerprint hashes the effective SRT configuration and benchmark environment. The release manifest and build receipts additionally identify source and binary inputs.
+The packing host needs Python 3.11 or later as `python3`, with PyYAML (tested with 6.0.2). Review each `reference/$key.json` for the fully resolved rank environment, topology, golden acceptance, template overrides and expected AgentX command. The standalone recipe fingerprint hashes the effective SRT configuration and benchmark environment. The release manifest and build receipts additionally identify source and binary inputs.
 
 ## Run and check
 
@@ -304,7 +304,7 @@ Set `TIMED_RUN` to the collected timed job directory. Check the configured 3,600
 ```bash
 set -eo pipefail
 (cd "${TIMED_RUN:?}/client" && sha256sum --quiet -c SHA256SUMS)
-python3.11 -IB - "$TIMED_RUN/client" <<'PY'
+python3 -IB - "$TIMED_RUN/client" <<'PY'
 import json, re, sys
 from pathlib import Path
 
