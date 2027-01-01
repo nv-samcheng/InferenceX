@@ -142,6 +142,7 @@ class RecipeTest(unittest.TestCase):
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         for point, env in [
             ("tp8c4pe", {"SGLANG_OPT_ERGO_AR_NORM_MEGA_ROWS": "1"}),
+            ("tp8c64packed", {"SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT": "0"}),
             ("tp8c8pe", {"SGLANG_OPT_ERGO_PE_RAW_TAIL": "0"}),
             ("tp8c32peershort", {"SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "1"}),
             ("tp8c32peershort", {"SGLANG_ERGO_SP_REPLICATED_SHARED": "0"}),

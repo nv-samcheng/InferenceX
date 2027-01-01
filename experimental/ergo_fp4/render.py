@@ -207,6 +207,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
         )
     if "SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH" in extra:
         check(args["speculative-dspark-block-size"] == 7, "packed Q requires DS7")
+        check(env.get("SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT") == "1", "packed Q requires draft Prims-TS")
     if "SGLANG_OPT_ERGO_UP_RELU2_TP8_M16" in extra:
         check(
             env.get("SGLANG_OPT_ERGO_UP_RELU2_EPILOGUE") == "1"
