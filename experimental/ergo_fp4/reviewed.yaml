@@ -48,6 +48,7 @@ env:
   SGLANG_OPT_ERGO_DECODE_PAUSE_DP: ['1']
   SGLANG_OPT_ERGO_DP_ANY_BUCKET: ['1']
   SGLANG_OPT_ERGO_DP_FAST_PATHS: ['1']
+  SGLANG_OPT_ERGO_DRAFT: ['1']
   SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: ['1048576']
   SGLANG_OPT_ERGO_FUSED_MARKOV_MAX_BS: ['1']
   SGLANG_OPT_ERGO_FUSED_VERIFY: ['1']
@@ -61,7 +62,12 @@ env:
   SGLANG_OPT_ERGO_PREFILL_PEER_EMBED: ['1']
   SGLANG_OPT_ERGO_PREFILL_STRICT_NORMS: ['3']
   SGLANG_OPT_ERGO_SIDE_GLUE: ['1']
-  SGLANG_OPT_ERGO_SPARSE_W2: [auto]
+  SGLANG_OPT_ERGO_SPARSE_W2: [auto, early, lean]
+  SGLANG_OPT_ERGO_SPARSE_W2_REPLACE: [1-14, all]
+  SGLANG_OPT_ERGO_SPLIT_EXPERTS: ['1']
+  SGLANG_OPT_ERGO_SP_FUSED_MAX_TOKENS: ['10240']
+  SGLANG_OPT_ERGO_SP_FUSED_MIN_TOKENS: ['64']
+  SGLANG_OPT_ERGO_SP_FUSED_OVERLAP: ['0']
   SGLANG_OPT_ERGO_SP_VERIFY_MAX_TOKENS: ['128', '320', '576']
   SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS: ['80', '72', '129', '64']
   SGLANG_OPT_ERGO_TOP_P_SM103_RADIX: ['1']
@@ -96,10 +102,12 @@ env:
 expect: {SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND: PD prefill fenced last send on, SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS: PD
     prefill late intake on, SGLANG_OPT_ERGO_ATTN_CHAIN: Ergo attention chain on, SGLANG_OPT_ERGO_CTX_FA4: SM103
     BF16 causal context using FA4, SGLANG_OPT_ERGO_DECODE_PAUSE: Ergo decode pause enabled, SGLANG_OPT_ERGO_DECODE_PAUSE_DP: Ergo
-    decode pause runs per attention-DP group, SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: Ergo expert balance on, SGLANG_OPT_ERGO_FUSED_VERIFY: Fused
-    prefill + verify on, SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK: Ergo LM head on warp split-K, SGLANG_OPT_ERGO_MEGA_MOE_DP: 'Ergo
-    SP verify under attention DP: capturing', SGLANG_OPT_ERGO_OWNER_TAIL: Ergo owner tail bound, SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS: Ergo
-    prefill savings, SGLANG_OPT_ERGO_SPARSE_W2: Ergo sparse W2 enabled, SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS: Ergo
+    decode pause runs per attention-DP group, SGLANG_OPT_ERGO_DRAFT: Ergo draft on, SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: Ergo
+    expert balance on, SGLANG_OPT_ERGO_FUSED_VERIFY: Fused prefill + verify on, SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK: Ergo
+    LM head on warp split-K, SGLANG_OPT_ERGO_MEGA_MOE_DP: 'Ergo SP verify under attention DP: capturing', SGLANG_OPT_ERGO_OWNER_TAIL: Ergo
+    owner tail bound, SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS: Ergo prefill savings, SGLANG_OPT_ERGO_SPARSE_W2: Ergo
+    sparse W2 enabled, SGLANG_OPT_ERGO_SPARSE_W2_REPLACE: Ergo sparse W2 replaces the dense W2 copy, SGLANG_OPT_ERGO_SPLIT_EXPERTS: Ergo
+    split experts enabled, SGLANG_OPT_ERGO_SP_FUSED_MIN_TOKENS: Ergo fused SP prefill on, SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS: Ergo
     SP verify on, SGLANG_OPT_ERGO_TP_EXPERTS: Ergo TP experts enabled, SGLANG_OPT_ERGO_TP_EXPERTS_SCHED: Ergo TP
     experts schedule enabled, SGLANG_OPT_ERGO_WIDE_TP_EXPERTS: Ergo wide TP experts enabled, SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO: kv_retention
     enabled, SGLANG_OPT_HICACHE_FABRIC_LENDERS: HiCache fabric mapping, SGLANG_OPT_HICACHE_FABRIC_LEND_GB: lending

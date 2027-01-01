@@ -226,6 +226,51 @@ def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None
         ),
         "sparse FC2 needs scheduled TP experts up to 128 rows on a full GPU",
     )
+    check(
+        not on("ERGO_SPARSE_W2_REPLACE") or on("ERGO_SPARSE_W2"),
+        "releasing dense FC2 weights needs sparse FC2",
+    )
+    check(
+        not on("ERGO_DRAFT")
+        or (
+            tp == width == 8
+            and on("DFLASH_AR_NORM_FUSION")
+            and not on("ERGO_PD_OVERLAP")
+            and args.get("disaggregation-mode") != "prefill"
+            and args.get("speculative-dspark-block-size") in (7, 8)
+        ),
+        "the draft stages were reviewed for plain TP8 at DSpark depth 7 or 8 on a full GPU",
+    )
+    check(
+        not on("ERGO_SP_FUSED_MIN_TOKENS")
+        or (
+            tp == width == args["expert-parallel-size"] == 8
+            and args.get("disaggregation-mode") != "decode"
+            and args.get("moe-a2a-backend") == "megamoe"
+            and args.get("disable-attn-tp-gather") is True
+            and args.get("enable-shared-experts-attn-tp") is True
+            and env.get("SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL") == "1"
+            and env.get("SGLANG_ERGO_SP_REPLICATED_SHARED") == "1"
+            and env.get("SGLANG_ERGO_FUSE_QK_NORM") == "1"
+            and int(env.get("SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS", "0")) > 0
+            and not on("ERGO_EP8_REPLICAS")
+            and not on("ERGO_PERSISTENT_EXPERTS")
+            and not on("ERGO_PD_OVERLAP")
+        ),
+        "fused prefill needs the TP8 sequence-parallel recipe with peer attention",
+    )
+    check(
+        not on("ERGO_SPLIT_EXPERTS")
+        or (
+            tp == args["expert-parallel-size"] == 16
+            and width == 8
+            and on("ERGO_MEGA_MOE_DP")
+            and spv > 0
+            and not on("ERGO_EXPERT_BALANCE_PREFILL")
+            and not on("ERGO_EP8_REPLICAS")
+        ),
+        "split experts need row-sharded verify on two attention groups of eight",
+    )
     if overlay == "wide-ep-group":
         check(
             width == 8 and args["expert-parallel-size"] == tp and tp in (16, 32),
