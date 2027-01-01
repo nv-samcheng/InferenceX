@@ -70,3 +70,9 @@ Use the isolated synthetic check to verify that gathered valid rows preserve eve
 ## Low-load response
 
 The `tp8c2early`, `tp8c4early`, `tp8c6early` and `tp8c8early` clients exercise one quarter, one half, three quarters and all of the eight available worker slots. Keep every server argument identical. A client trajectory can create overlapping requests. The observed batch size can exceed the number of clients. The first stock single-client result motivated extending the original C6 and C8 pair to C2 and C4 before collecting the optimized C8 scores. This is a follow-up, with prior exposure. Start from the higher offered loads, then use the lower ones if contention limits low-load coverage. Compare throughput loss as well as latency and interactivity.
+
+## Additional client loads on the same worker pool
+
+Use `fleetc48load` and `fleetc64load` to complete the range of one to four clients per available worker slot on the two-worker service. The same routing policy, cache storage, eight running slots per worker and speculative settings apply to all four loads. The first two measurements used 16 and 32 clients. Each client may have a varying number of HTTP requests in flight. Client concurrency alone does not measure occupancy.
+
+Check the 48-client service first if the earlier measurements leave midrange coverage open. Attempt 64 clients only if there is a remaining gap and both rates improve at 48 versus 32 without errors, cancellations, retractions, idle workers or signs of starvation. Check waiting time, latency tails and per-worker request counts. Use the same independent full validation as the lower loads. The workload was used in prior experiments.

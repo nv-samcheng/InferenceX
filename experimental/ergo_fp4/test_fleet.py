@@ -88,6 +88,20 @@ class Scratch(unittest.TestCase):
 
 
 class RenderTest(unittest.TestCase):
+    def test_pool_loads(self):
+        points = yaml.safe_load((HERE / "fleet.yaml").read_text())
+        base = "fleetc32load"
+        control = resolve(points[base], base)
+        for concurrency in (16, 48, 64):
+            key = f"fleetc{concurrency}load"
+            with self.subTest(point=key):
+                self.assertEqual(points[base], points[key])
+                cfg = resolve(points[key], key)
+                self.assertEqual(cfg["client_env"]["CONC"], str(concurrency))
+                self.assertEqual(cfg["client_env"]["DURATION"], "3600")
+                for name in ("official", "physical_gpus", "dedicated_client", "golden_acceptance_length"):
+                    self.assertEqual(cfg[name], control[name])
+
     def test_committed(self):
         for point, patch in (yaml.safe_load((HERE / "fleet.yaml").read_text()) or {}).items():
             with self.subTest(point=point):

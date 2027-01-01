@@ -42,7 +42,7 @@ fleetc16load:
     devices: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
     master_args: [--default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.95, --eviction_ratio=0.05, --rpc_thread_num=64]
     provider_env: {MC_ENABLE_DEST_DEVICE_AFFINITY: '1'}
-fleetc32load:
+fleetc32load: &two_workers
   roles:
     agg:
       base: tp8c16pgivspgpre
@@ -305,3 +305,7 @@ fleetc192widepd:
         SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_DRAFT: '0'}
       deepgemm: wide-ep-group
   router: {kind: sgl-router}
+
+# Identical workers and stock route at higher offered loads.
+fleetc48load: *two_workers
+fleetc64load: *two_workers
