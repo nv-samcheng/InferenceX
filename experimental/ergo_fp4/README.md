@@ -10,7 +10,7 @@ The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution
 
 The number of simultaneous **AgentX clients** is the integer after `c` in the point key and may differ from the concurrency of the MI355X row it is compared with. The server can admit a different number of requests. When moving a recipe to another client count, resize `max-running-requests`, `cuda-graph-max-bs-decode` and the NVLink gather buffers together. The optional key `client: dedicated` or `client: colocated` overrides the template's client placement. For every point in `points.yaml`, TP and EP both equal the number of serving GPUs. The target, draft, prefill and decode all use that same group. A separate CPU client occupies another four-GPU host at some points. Those four reserved GPUs do no inference. Check `physical_gpus`, `allocated_gpus`, rank placement and the scorer denominator before comparing results.
 
-[reviewed.yaml](reviewed.yaml) lists further serving arguments and environment settings admitted after review, each with its admitted values. The renderer refuses settings that control precision, model identity, topology or acceptance. The optional key `deepgemm: NAME` selects a pinned patch set from [deepgemm](deepgemm/overlays.json) for the image's DeepGEMM. The renderer embeds the patch and its file digests in the resolved recipe, so they are part of the recipe fingerprint. No catalogued point selects one.
+[reviewed.yaml](reviewed.yaml) lists further serving arguments and environment settings admitted after review, each with its admitted values. The renderer refuses settings that control precision, model identity, topology or acceptance. The optional key `deepgemm: NAME` selects a pinned patch set from [deepgemm](deepgemm/overlays.json) for the image's DeepGEMM. The renderer embeds the patch and its file digests in the resolved recipe, so they are part of the recipe fingerprint.
 
 [FLEET.md](FLEET.md) describes points in [fleet.yaml](fleet.yaml) that serve through several routed workers, including disaggregated prefill and decode.
 
@@ -24,27 +24,11 @@ Choose one point per deployment. The suffix `baseline` selects [unmodified upstr
 | `tp8c16baseline` | 16 | 8 | 8 | 24 | 7 | 4.07 |
 | `tp8c32baseline` | 32 | 8 | 12 | 36 | 7 | 4.07 |
 | `tp4c64baseline` | 64 | 4 | 4 | 48 | 6 | 3.96 |
-| `tp8c1off` | 1 | 8 | 8 | 1 | 7 | 4.07 |
+| `tp8c1template` | 1 | 8 | 8 | 1 | 7 | 4.07 |
 | `tp8c4gatetile` | 4 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c4host` | 4 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c4fastshort` | 4 | 8 | 8 | 4 | 7 | 4.07 |
+| `tp8c36template` | 36 | 8 | 12 | 36 | 7 | 4.07 |
 | `tp8c10gatefour` | 10 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c10gatesoon` | 10 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c9gatefour` | 9 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c10four` | 10 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c8gateshortpre` | 8 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c17stockmin` | 17 | 8 | 8 | 24 | 7 | 4.07 |
-| `tp8c17cfgeight` | 17 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c17cfgsoon` | 17 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c17gateeight` | 17 | 8 | 8 | 8 | 7 | 4.07 |
-| `tp8c17off` | 17 | 8 | 8 | 24 | 7 | 4.07 |
-| `tp8c16pgivshortpre` | 16 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c36stockiv` | 36 | 8 | 12 | 36 | 7 | 4.07 |
-| `tp8c36ivsixteen` | 36 | 8 | 12 | 36 | 7 | 4.07 |
-| `tp8c36eageriv` | 36 | 8 | 12 | 36 | 7 | 4.07 |
-| `tp8c64highivpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
-| `tp8c68highivpre` | 68 | 8 | 12 | 64 | 7 | 4.07 |
-| `tp8c64spfswarivshortpre` | 64 | 8 | 12 | 64 | 7 | 4.07 |
 
 ## Bitwise identity
 
@@ -54,56 +38,81 @@ The official templates compute differently from one another, so each is its own 
 
 [exact.py](exact.py) compares every resolved role with its template before a recipe is rendered or prepared for release, and refuses any difference that [exact.yaml](exact.yaml) does not list:
 
-- **Free settings** decide which requests run together, how batches are padded, where bytes are stored and how the host runs. They include admission limits, the prefill interval, scheduling policy, decode graph sizes, `--disable-attn-tp-gather`, one fixed DSpark depth with its golden acceptance length, cache sizing and disaggregation. Prefill chunks stay at 4,096 tokens or more. Prefill graphs use the breakable backend below 2,048 tokens, where eager prefill takes the same replicated path.
-- **Exact options** are opt-in runtime features shown to return the same bits as the unmodified component on GB300. Each entry in `exact.yaml` records the evidence and the template families, DSpark depths and row counts it covers.
+- **Free settings** decide which requests run together, how batches are padded, where bytes are stored and how the host runs. They include admission limits, the prefill interval, scheduling policy, decode graph sizes, `--disable-attn-tp-gather`, one fixed DSpark depth with its golden acceptance length, cache sizing and disaggregation. Prefill chunks stay at 4,096 tokens or more. Prefill graphs use the breakable backend below 2,048 tokens, where eager prefill takes the same replicated path, unless an exact option covers larger graphs.
+- **Exact options** are opt-in runtime features shown to return the same bits as the unmodified component on GB300. Each entry in `exact.yaml` records the evidence and the template families, fleet roles, DSpark depths, row counts, chunk sizes and companion settings it covers.
 
-| Option | Control | Scope |
-| --- | --- | --- |
-| Token-major router GEMV and fused gate dispatch | `SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR`, `SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE` | TP8 MegaMoE |
-| Wider shared up-projection tile at 16 rows | `SGLANG_OPT_ERGO_UP_RELU2_TP8_M16` | TP8 MegaMoE |
-| Column-sharded draft commit projection | `SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS` | TP8, depth 6 or 7, up to 112 verify rows |
-| Packed DSpark queries | `SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH` | TP8 MegaMoE, depth 7 |
-| Shared KV store through the direct Mooncake linker | `--enable-unified-cache-external-linker` | Fleet roles |
-| Parallel tokenization and a lower token cache threshold | `SGLANG_ERGO_LONG_TEXT_THREADS`, `SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS` | Host |
-| Top-p plan construction during initialization | `SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER`, `SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT` | Host |
-| [Native limit diagnostic](quality/QUALITY.md#optional-gpqa-limit-audit) | `SGLANG_LOG_ERGO_NATIVE_LIMITS` | Logging |
+| Option | Main controls |
+| --- | --- |
+| Token-major router GEMV and fused gate dispatch | `SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR`, `SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE` |
+| Wider shared up-projection tile at 16 rows | `SGLANG_OPT_ERGO_UP_RELU2_TP8_M16` |
+| Column-sharded draft commit projection and packed DSpark queries | `SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS`, `SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH` |
+| Parallel tokenization, token cache threshold and early top-p plan construction | `SGLANG_ERGO_LONG_TEXT_THREADS`, `SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS`, `SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER` |
+| Ergo support in the direct Mooncake linker | `--enable-unified-cache-external-linker`, `--unified-cache-external-linker-backend`, `--unified-cache-external-linker-config` |
+| Faster offload through the direct Mooncake linker | `SGLANG_OPT_LINKER_OFFLOAD` |
+| Faster reads through the direct Mooncake linker | `SGLANG_OPT_LINKER_FETCH` |
+| Parallel prompt encoding | `SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS` |
+| Request-owned DSpark verify tail | `SGLANG_OPT_ERGO_OWNER_TAIL`, `SGLANG_ERGO_OWNER_TAIL_CFG`, `SGLANG_OPT_ERGO_TOP_P_SM103_RADIX` |
+| Bind the owner tail to the attention group | `SGLANG_OPT_ERGO_OWNER_TAIL`, `SGLANG_ERGO_OWNER_TAIL_CFG` |
+| Faster DSpark draft graph stages | `SGLANG_OPT_ERGO_DRAFT`, `SGLANG_OPT_ERGO_DRAFT_CFG` |
+| Alternative schedules for verify attention | `SGLANG_OPT_BQV_SCHEDULE_V2` |
+| Vectorized per-row norms in verify | `SGLANG_OPT_ERGO_VERIFY_VECTOR_NORMS` |
+| Owner-packed attention output projection | `SGLANG_OPT_ERGO_WO_OWNER_MIN_ROWS` |
+| Vector mailbox for QKV projection and preloaded sliding-window inputs | `SGLANG_OPT_ERGO_GB_QKV_VECTOR_MAILBOX`, `SGLANG_OPT_ERGO_SWA_VERIFY_PRELOAD` |
+| Tuned MegaMoE launch parameters | `SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE` |
+| Replicated hot experts across eight ranks | `SGLANG_OPT_ERGO_EP8_REPLICAS`, `SGLANG_OPT_ERGO_EP8_REPLICAS_XOR`, `SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE` and others |
+| Decode-driven replica refresh on disaggregated decode workers | `SGLANG_OPT_ERGO_EP8_REPLICAS_DECODE` |
+| Learned expert placement for prefill | `SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL`, `SGLANG_OPT_ERGO_EXPERT_BALANCE_VERIFY`, `SGLANG_OPT_ERGO_EXPERT_BALANCE_SWAPS` and others |
+| MegaMoE across several attention groups of eight | `--attn-dp-size`, `--tensor-parallel-size`, `--expert-parallel-size` and others |
+| Output-split experts over sixteen ranks | `SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS`, `SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS_CFG` |
+| Output-split experts over eight ranks | `SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8`, `SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8_CFG` |
+| Per-token savings in sequence-parallel prefill | `SGLANG_OPT_ERGO_PREFILL_STRICT_NORMS`, `SGLANG_OPT_ERGO_PREFILL_PEER_EMBED`, `SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS` |
+| Wider launches for multi-request context attention | `SGLANG_OPT_TRTLLM_MHA_CTX_GROUPS` |
+| Rescheduled sequence-parallel prefill | `SGLANG_OPT_ERGO_SP_EXACT_OVERLAP`, `SGLANG_OPT_ERGO_SP_EXACT_QKV`, `SGLANG_OPT_ERGO_SP_EXACT_UP` |
+| Owner-side output and shared-down projections in sequence-parallel prefill | `SGLANG_OPT_ERGO_SP_OWNER_WO`, `SGLANG_OPT_ERGO_SP_OWNER_DOWN` |
+| Row-sharded verify with the stock arithmetic | `SGLANG_OPT_ERGO_XSP_MIN_TOKENS`, `SGLANG_OPT_ERGO_XSP_MAX_TOKENS`, `SGLANG_OPT_ERGO_XSP_CFG` |
+| Expert replicas inside row-sharded verify | `SGLANG_OPT_ERGO_XSP_MIN_TOKENS` |
+| Row-sharded verify up to 1,024 rows | `SGLANG_OPT_ERGO_XSP_WIDE` |
+| Keep the multimem reduction inside sequence-parallel prefill graphs | `SGLANG_OPT_ERGO_SP_PREFILL_GRAPH` |
+| Stop probing MoE tactics after the profiling pool fails | `SGLANG_OPT_ERGO_MOE_TUNE_ONCE` |
+| Exact load-back span for prefill ranking | `SGLANG_OPT_EXACT_LOAD_BACK_SPAN` |
+| Time-budgeted prefill chunking | `SGLANG_OPT_PREFILL_TIME_BUDGET` |
+| Shorter prefill loop for KV handoff | `SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND`, `SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS`, `SGLANG_OPT_TRTLLM_MHA_CTX_HOST_OFFSETS` |
+| Copy KV pages directly into mapped decode buffers | `SGLANG_OPT_MOONCAKE_DIRECT_KV` |
+| Extend the prefill host pool with decode host memory | `SGLANG_OPT_HICACHE_FABRIC_LENDERS`, `SGLANG_OPT_HICACHE_FABRIC_GB`, `SGLANG_OPT_HICACHE_FABRIC_LOCAL_GB` and others |
+| Checkpoint-aware KV retention | `SGLANG_OPT_KV_RETAIN_KEEP_BACK`, `SGLANG_OPT_KV_RETAIN_MIN_LEN`, `SGLANG_OPT_KV_RETAIN_SPARSE` and others |
+| Further trims of the single-request decode path | `SGLANG_OPT_ERGO_AR_NORM_SMALL_ATTN`, `SGLANG_OPT_ERGO_QKV_LEADER_LOADS`, `SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_POSTINIT` and others |
+| Single-request decode path for persistent experts | `SGLANG_OPT_ERGO_PE8_FRONT`, `SGLANG_ERGO_PE8_FRONT_CHECK_CASES`, `SGLANG_OPT_ERGO_PE_RAW_PRELOAD` and others |
 
-Other opt-in features of the pinned runtime stay off. `qualify.py` flags a timed run that lacks an expected engagement message listed in [reviewed.yaml](reviewed.yaml), and reports P95 and P99 latencies, the longest TTFT and P90 E2E-normalized interactivity. The recipes in [test_fixtures.yaml](test_fixtures.yaml) exercise the renderer's combination checks and cannot be deployed. Stock MegaMoE adds partial sums with unordered atomics, so repeated runs of one recipe can differ. Compare components in isolation on fixed inputs.
+Other opt-in features of the pinned runtime stay off. `qualify.py` flags a timed run that lacks an expected engagement message listed in [reviewed.yaml](reviewed.yaml), on any rank for options that can fall back rank by rank, or that logs a fallback listed there, and reports P95 and P99 latencies, the longest TTFT and P90 E2E-normalized interactivity. The recipes in [test_fixtures.yaml](test_fixtures.yaml) exercise the renderer's combination checks and cannot be deployed. Stock MegaMoE adds partial sums with unordered atomics, so repeated runs of one recipe can differ. Options that replace or reschedule MegaMoE were compared with it under a test-only fixed-order sum, which no recipe enables.
 
 ## Candidates
 
-"Short graphs" means `--disable-attn-tp-gather` with breakable prefill graphs limited to 2,047 tokens. "Small-batch options" are the fused gate and token-major router, the wider up-projection tile, the tokenizer options and early construction of the cluster top-p plan. Alternates describe their difference from the primary candidate.
+Keys ending in `template` are unmodified templates that fleet roles start from. The table names the main changes; [fleet.yaml](fleet.yaml) and [points.yaml](points.yaml) hold every setting.
+
+- **Single-request decode path**: front pass for persistent experts, exact commit columns, radix top-p, tail graph and related trims for one request on `tp8c1`.
+- **Decode stack**: request-owned verify tail, fused gate, alternative verify attention schedules, vectorized norms, faster draft stages and related trims.
+- **Wide expert parallelism**: MegaMoE across attention groups of eight ranks with the `wide-exact-v2` DeepGEMM overlay. The reference for each group is one standalone eight-rank worker of the same template holding the same batch.
+- **Prefill stack**: per-token savings, wider context-attention launches, learned expert placement, time-budgeted chunks, shortest prefill first and a host cache extended onto decode hosts.
+- **Small-batch options** on single workers: fused gate and token-major router, wider up-projection tile, tokenizer options and early top-p plan construction.
 
 | MI355X target | Point | Role | Template | Layout | Changes from the template |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | `tp8c1off` | primary | `tp8c1` | TP8 EP8 | Unchanged template. |
-| 4 | `tp8c4gatetile` | primary | `tp8c14` | TP8 EP8 | Admit 4, interval 1, short graphs, small-batch options. |
-| 4 | `tp8c4host` | alternate | `tp8c14` | TP8 EP8 | Same scheduling with only the tokenizer options. |
-| 4 | `tp8c4fastshort` | alternate | `tp8c14` | TP8 EP8 | Same scheduling without runtime options. |
-| 4 | `fleetc24gatepool` | alternate | `tp8c14` | 4x agg TP8 EP8 | Four workers sharing a KV store, no router limit. |
-| 4 | `fleetc17gatepool` | alternate | `tp8c14` | 3x agg TP8 EP8 | Three workers sharing a KV store, no router limit. |
-| 8 | `tp8c10gatefour` | primary | `tp8c14` | TP8 EP8 | Admit 4, interval 24 from 2 requests, short graphs, small-batch options, transparent huge pages off. |
-| 8 | `tp8c10gatesoon` | alternate | `tp8c14` | TP8 EP8 | Interval 12. |
-| 8 | `tp8c9gatefour` | alternate | `tp8c14` | TP8 EP8 | Nine clients. |
-| 8 | `tp8c10four` | alternate | `tp8c14` | TP8 EP8 | Without runtime options. |
-| 8 | `tp8c8gateshortpre` | alternate | `tp8c14` | TP8 EP8 | Admit 8, interval 1, fused gate. |
-| 8 | `fleetc43gatepool` | alternate | `tp8c14` | 4x agg TP8 EP8 | Four workers sharing a KV store, admit 8 each, interval 32. |
-| 8 | `fleetc21gatepool` | alternate | `tp8c14` | 2x agg TP8 EP8 | Two workers sharing a KV store, admit 8 each, interval 32. |
-| 16 | `tp8c17stockmin` | primary | `tp8c24` | TP8 EP8 | Apply the prefill interval from 3 requests. |
-| 16 | `tp8c17cfgeight` | alternate | `tp8c24` | TP8 EP8 | Admit 8, short graphs. |
-| 16 | `tp8c17cfgsoon` | alternate | `tp8c24` | TP8 EP8 | Admit 8, short graphs, interval 56. |
-| 16 | `tp8c17gateeight` | alternate | `tp8c24` | TP8 EP8 | Admit 8, short graphs, small-batch options. |
-| 16 | `tp8c17off` | alternate | `tp8c24` | TP8 EP8 | Unchanged template. |
-| 16 | `fleetc37stockpool` | alternate | `tp8c14` | 2x agg TP8 EP8 | Two workers sharing a KV store, admit 8 each, interval 64 from 3 requests. |
-| 16 | `tp8c16pgivshortpre` | alternate | `tp8c24` | TP8 EP8 | Sixteen clients, interval 48, short graphs, fused gate. |
-| 32 | `tp8c36stockiv` | primary | `tp8c36` | TP8 EP8 | Interval 24 from 8 requests, short graphs, SWA host ratio 0.32, transparent huge pages off. |
-| 32 | `tp8c36ivsixteen` | alternate | `tp8c36` | TP8 EP8 | Interval 16 from 4 requests. |
-| 32 | `tp8c36eageriv` | alternate | `tp8c36` | TP8 EP8 | Eager prefill with attention gather. |
-| 64 | `tp8c64highivpre` | primary | `tp8c36` | TP8 EP8 | Admit 64, interval 8, shortest prefill first, short graphs, SWA host ratio 0.56. |
-| 64 | `tp8c68highivpre` | alternate | `tp8c36` | TP8 EP8 | 68 clients, interval 12, aging factor 0.02. |
-| 64 | `tp8c64spfswarivshortpre` | alternate | `tp8c36` | TP8 EP8 | SWA host ratio 0.16. |
+| 1 | `fleetc40exactpoolb` | primary | `tp8c1` | 7x agg TP8 EP8 | One request per worker, single-request decode path with second-round trims, sequence-parallel prefill graphs, shared KV store. |
+| 1 | `fleetc44exactpool` | alternate | `tp8c1` | 8x agg TP8 EP8 | One request per worker, single-request decode path, shared KV store. |
+| 4 | `fleetc56overflowc` | primary | `tp8c1` | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | One request per worker, single-request decode path with second-round trims, sequence-parallel prefill graphs, faster linker reads, shared KV store. One overflow worker admits up to 12 requests. |
+| 4 | `fleetc57overflowc` | alternate | `tp8c1` | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | One request per worker, single-request decode path with second-round trims, sequence-parallel prefill graphs, faster linker reads, shared KV store. One overflow worker admits up to 12 requests. |
+| 4 | `tp8c4gatetile` | alternate | `tp8c14` | TP8 EP8 | Up to 4 requests, prefill interval 1, prefill graphs below 2,048 tokens, small-batch options. |
+| 8 | `fleetc63twinpd` | primary | `tp8c36` | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | Prefill: prefill stack, overlapped prefill with QKV and up exchange, sequence-parallel prefill graphs. Decode: up to 28 requests per group, wide expert parallelism, decode stack, output-split experts, row-sharded verify up to 224 rows. |
+| 8 | `tp8c10gatefour` | alternate | `tp8c14` | TP8 EP8 | Up to 4 requests, prefill interval 24 from 2 requests, prefill graphs below 2,048 tokens, small-batch options. |
+| 16 | `fleetc137xsptwin` | primary | `tp8c36` | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | Prefill: prefill stack, overlapped prefill with QKV and up exchange, sequence-parallel prefill graphs. Decode: up to 28 requests per group, wide expert parallelism, decode stack, output-split experts, row-sharded verify up to 224 rows. |
+| 16 | `fleetc66xspwide` | alternate | `tp8c36` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | Prefill: prefill stack, sequence-parallel prefill graphs. Decode: up to 28 requests per group, wide expert parallelism, decode stack without draft stages, output-split experts, row-sharded verify up to 224 rows. |
+| 32 | `fleetc172widefastpd` | primary | `tp8c36` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | Prefill: prefill stack, overlapped prefill with QKV and up exchange, sequence-parallel prefill graphs. Decode: up to 64 requests per group, wide expert parallelism, decode stack, row-sharded verify up to 512 rows. |
+| 32 | `tp8c36stockiv` | alternate | `tp8c36` | TP8 EP8 | Prefill interval 24 from 8 requests, prefill graphs below 2,048 tokens, sliding-window host ratio 0.32. |
+| 64 | `fleetc200directpd` | primary | `tp8c36` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | Prefill: prefill stack, overlapped prefill with QKV and up exchange, sequence-parallel prefill graphs. Decode: up to 128 requests, decode stack, tuned MegaMoE, row-sharded verify up to 1024 rows, direct KV copy. |
+| 64 | `fleetc380twinwidepdb` | alternate | `tp8c36` | 2x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | Prefill: prefill stack, overlapped prefill with QKV and up exchange, sequence-parallel prefill graphs. Decode: up to 112 requests per group, wide expert parallelism, decode stack, row-sharded verify up to 896 rows, learned placement. Session-aware routing. |
+| 64 | `fleetc180fastpd` | alternate | `tp8c36` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | Prefill: prefill stack. Decode: up to 128 requests, decode stack, tuned MegaMoE. |
 
-To isolate one change, repeat both deployments with identical sources, image, models, trace and hardware topology. For example, `tp8c10four` and `tp8c10gatefour` differ only in the small-batch options, and `tp8c17off` and `tp8c17stockmin` only in the batch size from which the prefill interval applies. Changed placement and trace mix can confound a comparison.
+To isolate one change, repeat both deployments with identical sources, image, models, trace and hardware topology. Changed placement and trace mix can confound a comparison.
 
 To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with Python 3.11 and PyYAML.
 
@@ -228,7 +237,14 @@ assert start < stop <= end
 sent, = re.findall(r"Phase profiling \(profiling\) sending complete \| sent=([\d,]+)", log)
 completed = int(fields["final_requests_completed"])
 cancelled = int(fields["final_requests_cancelled"])
-assert int(sent.replace(",", "")) == completed + cancelled
+sent = int(sent.replace(",", ""))
+if sent > completed + cancelled and "for cancelled credits to return" in log:
+    # Credits cancelled at the end of the drain that the client stopped waiting for.
+    left, = re.findall(r"cancelling all credits\. Stats: sent=(\d+), completed=(\d+), "
+                       r"cancelled=(\d+), in_flight=(\d+)", log)
+    assert int(left[0]) == sent == sum(map(int, left[1:]))
+    cancelled = sent - completed
+assert sent == completed + cancelled
 assert completed > 0 and fields["final_request_errors"] == "0"
 assert not cancelled or fields["grace_period_timeout_triggered"] == "True"
 print(status["job_id"], "completed", completed, "cancelled", cancelled, "send_ns", stop - start,

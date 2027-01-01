@@ -24,9 +24,13 @@ RULE_KEYS = {
     "families",
     "roles",
     "depths",
+    "dp",
     "max_rows",
+    "max_chunk",
+    "max_xsp",
     "requires",
     "with",
+    "without",
     "evidence",
 }
 PREFILL_GRAPH_LIMIT = 2048
@@ -52,11 +56,6 @@ def differences(template: Json, role: Json) -> dict[str, Any]:
     return out
 
 
-def same(value: Any, allowed: Any) -> bool:
-    allowed = allowed if isinstance(allowed, list) else [allowed]
-    return any(value == a and type(value) is type(a) for a in allowed)
-
-
 def canonical(value: Any) -> Any:
     if isinstance(value, str) and value.startswith("{"):
         try:
@@ -64,6 +63,12 @@ def canonical(value: Any) -> Any:
         except ValueError:
             pass
     return value
+
+
+def same(value: Any, allowed: Any) -> bool:
+    allowed = allowed if isinstance(allowed, list) else [allowed]
+    value = canonical(value)
+    return any(value == canonical(a) and type(value) is type(a) for a in allowed)
 
 
 def refusal(rule: Json, name: str, family: str, value: Any, settings: Json) -> str | None:
@@ -97,14 +102,36 @@ def refusal(rule: Json, name: str, family: str, value: Any, settings: Json) -> s
     depth = settings["speculative-dspark-block-size"]
     if depth not in rule.get("depths", [depth]):
         return f"not admitted at DSpark depth {depth}"
-    batch = max(settings["max-running-requests"], settings.get("cuda-graph-max-bs-decode", 0))
-    if batch * (depth + 1) > rule.get("max_rows", float("inf")):
+    groups = settings.get("attn-dp-size", 1)
+    if groups not in rule.get("dp", [groups]):
+        return f"not admitted with {groups} attention groups"
+    if settings["max-running-requests"] // groups * (depth + 1) > rule.get(
+        "max_rows", float("inf")
+    ):
         return f"admitted up to {rule['max_rows']} verify rows"
+    if "max_chunk" in rule and name != "decode":
+        if not 0 < settings.get("chunked-prefill-size", 0) <= rule["max_chunk"]:
+            return f"admitted for prefill chunks up to {rule['max_chunk']} tokens"
+    if "max_xsp" in rule:
+        # Largest row count that row-sharded verify serves.
+        grid = settings.get("cuda-graph-bs-decode") or []
+        top = max(
+            settings.get("cuda-graph-max-bs-decode", 0),
+            settings["max-running-requests"],
+            *(grid if isinstance(grid, list) else [grid]),
+        )
+        served = int(settings.get("SGLANG_OPT_ERGO_XSP_MAX_TOKENS") or 0)
+        served = min(served or max(top * (depth + 1), 128), 512)
+        if served > rule["max_xsp"]:
+            return f"admitted for row-sharded verify up to {rule['max_xsp']} rows"
     for other in rule.get("with", []):
-        if other not in settings:
+        if settings.get(other) in (None, False, "0", ""):
             return f"requires {other}"
+    for other in rule.get("without", []):
+        if settings.get(other) not in (None, False, "0", ""):
+            return f"excludes {other}"
     for other, want in rule.get("requires", {}).items():
-        if not same(canonical(settings.get(other)), want):
+        if not same(settings.get(other), want):
             return f"requires {other}={want}"
     return None
 
@@ -127,7 +154,7 @@ def check_role(rules: Json, name: str, family: str, template: Json, role: Json, 
     settings = {**role["args"], **role["env"]}
     changed = differences(template, role)
     if overlay is not None:
-        changed["deepgemm"] = overlay
+        changed["deepgemm"] = settings["deepgemm"] = overlay
     for key, value in changed.items():
         if (
             key in free["settings"]
@@ -146,7 +173,7 @@ def check_role(rules: Json, name: str, family: str, template: Json, role: Json, 
             continue
         if (
             key in free["capacity"]
-            and key in template["env"]
+            and (key in template["env"] or template["env"].get(free.get("capacity_switch")) == "1")
             and str(value).isdigit()
             and int(value)
         ):
@@ -178,13 +205,10 @@ def check_point(config: Json, templates: dict[str, tuple[str, Json]]) -> None:
         shared = official.get("environment") or {}
         if shared != (stock.get("environment") or {}):
             raise ValueError(f"{name}: the shared environment differs from template {template}")
-        check_role(
-            rules,
-            name,
-            family,
-            stock["roles"]["agg"],
-            role,
-            overlays.get(name, {}).get("name"),
-        )
+        overlay = overlays.get(name, {}).get("name")
+        check_role(rules, name, family, stock["roles"]["agg"], role, overlay)
+        variant = (official.get("ergo_fleet") or {}).get("variant")
+        if variant:
+            check_role(rules, name, family, stock["roles"]["agg"], variant, overlay)
     if len(seen) > 1:
         raise ValueError("all roles must use one template family")

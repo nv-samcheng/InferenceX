@@ -91,10 +91,19 @@ def store_of(cfg: Json) -> Json | None:
     return cfg["official"]["ergo_fleet"].get("kvstore")
 
 
+def worker_role(cfg: Json, w: Json) -> Json:
+    """Settings of one worker. The last workers of a pool may run a variant of the role."""
+    role = cfg["official"]["roles"][w["role"]]
+    variant = cfg["official"]["ergo_fleet"].get("variant")
+    if variant and w["idx"] >= variant["first"]:
+        return {**role, "args": variant["args"], "env": variant["env"]}
+    return role
+
+
 def launch(cfg: Json, sha: str, layout: Json, rank: int, model: str, draft: str, mode: str) -> Json:
     common.check_fingerprint(cfg)
     w, local = assignment(layout, rank)
-    role = cfg["official"]["roles"][w["role"]]
+    role = worker_role(cfg, w)
     single = {
         **cfg,
         "official": {**cfg["official"], "roles": {"agg": role}},
@@ -138,6 +147,15 @@ def launch(cfg: Json, sha: str, layout: Json, rank: int, model: str, draft: str,
     return spec
 
 
+def capacities(cfg: Json) -> list[int]:
+    """Admission limit of every worker of a pool."""
+    count = cfg["official"]["ergo_fleet"]["workers"]["agg"]
+    return [
+        worker_role(cfg, {"role": "agg", "idx": i})["args"]["max-running-requests"]
+        for i in range(count)
+    ]
+
+
 def router_argv(cfg: Json, layout: Json) -> list[str]:
     router = cfg["official"]["ergo_fleet"]["router"]
     if router["kind"] == "pool":
@@ -150,6 +168,11 @@ def router_argv(cfg: Json, layout: Json) -> list[str]:
             router["policy"],
             json.dumps(router["params"], sort_keys=True),
             str(router.get("tokens_per_byte", 0.25)),
+            *(
+                [",".join(str(c) for c in capacities(cfg))]
+                if "variant" in cfg["official"]["ergo_fleet"]
+                else []
+            ),
         ]
     if router["kind"] == "custom":
         return [

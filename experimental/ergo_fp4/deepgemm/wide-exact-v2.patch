@@ -1,0 +1,136 @@
+--- a/include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh
++++ b/include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh
+@@ -245,11 +245,26 @@
+     //    meta is tagged. No count atomics, no grid sync 1, no count push and no NVLink barrier before the pull, and no
+     //    remote read round trip. Readiness words carry the epoch, so none is cleared at kernel start. Every rank must
+     //    launch with the same `num_tokens` (a different cross-rank protocol)
+-    constexpr bool kSmallMCombine = (kSmallMFlags & 1u) != 0;
+-    constexpr bool kSmallMLastArriver = (kSmallMFlags & 2u) != 0;
+-    constexpr bool kEarlyPDLTrigger = (kSmallMFlags & 4u) != 0;
++    // Ergo decode tuning (wide-exact-v2). Launches the host marks small take the policy below;
++    // the policy bits are 1 registers, 2 eight-chunk combine, 4 last-arriver output signal, 32 pull warps spread over SMs, 128 on.
++    // The norm partials keep the stock atomic sum.
++    constexpr bool kWOn = (kNumRanks == 16u or kNumRanks == 32u) and kActivation == MegaMoEActivation::ReLU2 and kUseSimtPull and
++        kPostNormPerExpertWeight and not kUseFp8Combine and kNumEpilogueThreads == 256 and kNumExpertsPerRank <= 64 and
++        kHidden == 8192 and kIntermediateHidden == 4096 and kNumTopk == 8 and BLOCK_N == 128 and BLOCK_K == 128;
++    constexpr uint32_t kWide = (kWOn and (kSmallMFlags & 7u) != 0) ? ((kBroadcastY and BLOCK_M <= 128u) ? 167u : ((BLOCK_M <= 128u) ? 163u : 0u)) : 0u;
++    constexpr bool W_REG = (kWide & 1u) != 0;
++    constexpr bool W_COMB = (kWide & 2u) != 0;
++    constexpr bool W_LASTO = (kWide & 4u) != 0;
++    constexpr bool W_WPULL = (kWide & 32u) != 0;
++    constexpr bool W_ON = (kWide & 128u) != 0;
++    // `broadcast_y` reaches only the 8-rank attention group of the sender
++    constexpr uint32_t kWGroup = (kWOn and kNumRanks > 8u) ? 8u : kNumRanks;
++    constexpr bool kSmallMCombine = W_ON ? W_COMB : (kSmallMFlags & 1u) != 0;
++    constexpr bool kSmallMLastArriver = W_ON ? false : (kSmallMFlags & 2u) != 0;
++    constexpr bool kWLastO = W_ON ? W_LASTO : (kSmallMFlags & 2u) != 0;
++    constexpr bool kEarlyPDLTrigger = W_ON ? false : (kSmallMFlags & 4u) != 0;
+     constexpr bool kPhaseTimers = (kSmallMFlags & 8u) != 0;
+-    constexpr bool kMailboxDispatch = (kSmallMFlags & 16u) != 0;
++    constexpr bool kMailboxDispatch = W_ON ? false : (kSmallMFlags & 16u) != 0;
+     DG_STATIC_ASSERT(kSmallMFlags < 32, "Unknown small-M flags");
+     // Grid sync counters 2 and 3 are unused by the kernel otherwise
+     constexpr uint32_t kCombineReadyArrivalIndex = 2;
+@@ -593,9 +608,12 @@
+     // NOTES: the SIMT pull keeps a whole token slice per lane in registers, so its dispatch warps keep 96
+     // (fewer would spill the slice and serialize the remote loads)
+     constexpr bool kUseMoreEpilogueRegisters = kNumExpertsPerRank <= 64;
+-    constexpr uint32_t kNumDispatchRegisters = (kUseMoreEpilogueRegisters and not kUseSimtPull) ? 48 : 96;
++    using WHint = cute::TMA::CacheHintSm100;
++    constexpr uint64_t kWSFAHint = static_cast<uint64_t>(W_REG ? WHint::EVICT_LAST : WHint::EVICT_NORMAL);
++    constexpr uint64_t kWBHint = static_cast<uint64_t>(WHint::EVICT_NORMAL);
++    constexpr uint32_t kNumDispatchRegisters = W_REG ? 112 : (kUseMoreEpilogueRegisters and not kUseSimtPull) ? 48 : 96;
+     constexpr uint32_t kNumNonEpilogueRegisters = kUseMoreEpilogueRegisters ? 40 : 72;
+-    constexpr uint32_t kNumEpilogueRegisters = kUseMoreEpilogueRegisters ? (kUseSimtPull ? 184 : 208) : 168;
++    constexpr uint32_t kNumEpilogueRegisters = W_REG ? 176 : kUseMoreEpilogueRegisters ? (kUseSimtPull ? 184 : 208) : 168;
+     DG_STATIC_ASSERT(kNumDispatchRegisters * kNumDispatchThreads +
+                      kNumNonEpilogueRegisters * kNumNonEpilogueThreads +
+                      kNumEpilogueRegisters * kNumEpilogueThreads <= 64512,
+@@ -1005,7 +1023,7 @@
+             scheduler.fetch_expert_recv_count();
+ 
+         constexpr uint32_t kNumGlobalWarps = kNumSMs * kNumDispatchWarps;
+-        for (uint32_t token_idx = sm_idx * kNumDispatchWarps + warp_idx; ; token_idx += kNumGlobalWarps) {
++        for (uint32_t token_idx = W_WPULL ? warp_idx * kNumSMs + sm_idx : sm_idx * kNumDispatchWarps + warp_idx; ; token_idx += kNumGlobalWarps) {
+             // Advance expert until within the range
+             int old_expert_idx = current_expert_idx;
+             while (token_idx >= expert_end_idx) {
+@@ -1450,7 +1468,7 @@
+                         tma::copy<BLOCK_K_BYTES, LOAD_BLOCK_M, kSwizzleAMode, a_dtype_t, false, kActsCacheHint>(
+                             tensor_map_a_ptr, &shared_storage.full_barriers[stage_idx], shared_storage.smem_a[stage_idx], k_idx, m_idx, 2);
+                     }
+-                    tma::copy<SF_BLOCK_M, 1, 0>(
++                    tma::copy<SF_BLOCK_M, 1, 0, uint32_t, false, kWSFAHint>(
+                         tensor_map_sfa_ptr, &shared_storage.full_barriers[stage_idx], shared_storage.smem_sfa[stage_idx], sfa_m_idx, sfa_k_idx, 2);
+                     if (is_leader_cta) {
+                         const uint32_t num_a_bytes = is_split_k ? LOAD_BLOCK_M * SHARED_BLOCK_K : sizeof(SharedStorage::smem_a[0]);
+@@ -1620,10 +1638,10 @@
+                             tma::copy_nd<BLOCK_K, LOAD_BLOCK_N, kSwizzleK64Mode, cutlass::float_e2m1_t, 4>(
+                                 tensor_map_b_ptr, &shared_storage.full_barriers[stage_idx], reinterpret_cast<cutlass::float_e2m1_t*>(shared_storage.smem_b[stage_idx]), 2, k_idx, half_n_idx, half_idx, expert_idx);
+                         } else {
+-                            tma::copy_nd<BLOCK_K_BYTES, LOAD_BLOCK_N, kSwizzleBMode, b_dtype_t, 4>(
++                            tma::copy_nd<BLOCK_K_BYTES, LOAD_BLOCK_N, kSwizzleBMode, b_dtype_t, 4, kWBHint>(
+                                 tensor_map_b_ptr, &shared_storage.full_barriers[stage_idx], shared_storage.smem_b[stage_idx], 2, k_idx, half_n_idx, half_idx, expert_idx);
+                         }
+-                        tma::copy<BLOCK_N, 1, 0>(
++                        tma::copy<BLOCK_N, 1, 0, uint32_t, false, kWBHint>(
+                             tensor_map_sfb_ptr, &shared_storage.full_barriers[stage_idx], shared_storage.smem_sfb[stage_idx], sfb_n_idx, sfb_k_idx, 2);
+                         if (is_leader_cta) {
+                             shared_storage.full_barriers[stage_idx].arrive_and_expect_tx(sizeof(SharedStorage::smem_b[0]) * kNumRoutedBTxTiles + sizeof(SharedStorage::smem_sfb[0]) * 2);
+@@ -2655,7 +2673,7 @@
+         DG_STATIC_ASSERT(kNumRanks <= kNumEpilogueThreads, "Insufficient threads for combine readiness");
+         DG_STATIC_ASSERT(kNumRanks <= 32, "The last arriver signals from one warp");
+         uint64_t peer_grid_idx = 0;
+-        if ((kSmallMLastArriver or sm_idx == 0) and epilogue_thread_idx < kNumRanks)
++        if ((kSmallMLastArriver or kWLastO or sm_idx == 0) and epilogue_thread_idx < kNumRanks)
+             peer_grid_idx = *workspace.get_peer_grid_idx_ptr(epilogue_thread_idx);
+ 
+         // Small-M: every SM arrives once on a counter (after this SM's own stores, ordered as in `grid_sync`); the SM
+@@ -2706,6 +2724,7 @@
+                 cudaTriggerProgrammaticLaunchCompletion();
+         }
+ 
++        const uint32_t w_gbase = (sym_buffer.rank_idx / kWGroup) * kWGroup, w_gin = sym_buffer.rank_idx - w_gbase;
+         const auto grid_idx = kMailboxDispatch ? mailbox_ready_value(mailbox_tag, ptx::get_grid_idx() + 1) :
+                                                  ptx::get_grid_idx() + 1;
+         if constexpr (kSmallMCombine) {
+@@ -2868,8 +2887,8 @@
+                     for (uint32_t j = lane_idx; j < kSMChunkUint4; j += 32) {
+                         const auto value = ptx::ld_shared(sm_store_buffer + j);
+                         #pragma unroll
+-                        for (uint32_t r = 0; r < kNumRanks; ++ r)
+-                            *sym_buffer.map(dst_ptr + j, (sym_buffer.rank_idx + r) % kNumRanks) = value;
++                        for (uint32_t r = 0; r < kWGroup; ++ r)
++                            *sym_buffer.map(dst_ptr + j, w_gbase + (w_gin + r) % kWGroup) = value;
+                     }
+                     __syncwarp();
+                 } else if (cute::elect_one_sync()) {
+@@ -3189,8 +3208,8 @@
+                     for (uint32_t j = lane_idx; j < kNumChunkUint4; j += 32) {
+                         const auto value = ptx::ld_shared(combine_store_buffer + j);
+                         #pragma unroll
+-                        for (uint32_t r = 0; r < kNumRanks; ++ r)
+-                            *sym_buffer.map(dst_ptr + j, (sym_buffer.rank_idx + r) % kNumRanks) = value;
++                        for (uint32_t r = 0; r < kWGroup; ++ r)
++                            *sym_buffer.map(dst_ptr + j, w_gbase + (w_gin + r) % kWGroup) = value;
+                     }
+                     __syncwarp();
+                 } else if (cute::elect_one_sync()) {
+@@ -3211,12 +3230,16 @@
+             // and wait until every peer has tagged this rank, so `y` is complete when the kernel finishes
+             __threadfence_system();
+             const auto signal_and_wait = [&](const uint32_t& rank) {
++                if constexpr (kWGroup != kNumRanks) {
++                    if (rank < w_gbase or rank >= w_gbase + kWGroup)
++                        return;
++                }
+                 ptx::st_rel_sys(sym_buffer.map(workspace.get_output_ready_grid_idx_ptr(sym_buffer.rank_idx), rank), peer_grid_idx);
+                 const auto ready_ptr = workspace.get_output_ready_grid_idx_ptr(rank);
+                 comm::wait_until([&]() { return ptx::ld_acq_sys(ready_ptr) == grid_idx; },
+                                  [&]() { printf("DeepGEMM broadcast output timeout: rank=%u, peer=%u\n", sym_buffer.rank_idx, rank); });
+             };
+-            if constexpr (kSmallMLastArriver) {
++            if constexpr (kWLastO) {
+                 // The last arriving SM signals and waits; the kernel cannot complete before it does
+                 arrive_and_signal_if_last.template operator()<kOutputReadyArrivalIndex>(signal_and_wait);
+             } else {

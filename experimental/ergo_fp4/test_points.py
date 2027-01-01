@@ -237,12 +237,17 @@ class RecipeTest(unittest.TestCase):
                     threshold = int(
                         timed.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048")
                     )
-                    if timed.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1":
+                    if (
+                        timed.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1"
+                        and args["moe-a2a-backend"] == "none"
+                    ):
+                        self.assertIn(threshold - 1, args["cuda-graph-bs-prefill"])
+                    elif timed.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1":
                         self.assertTrue(args["disable-attn-tp-gather"])
                         self.assertIn(threshold - 1, args["cuda-graph-bs-prefill"])
                         self.assertEqual(args["cuda-graph-max-bs-prefill"], 6144)
                     else:
-                        self.assertNotIn("cuda-graph-bs-prefill", args)
+                        self.assertLess(max(args.get("cuda-graph-bs-prefill", [0])), threshold)
                         self.assertLess(args["cuda-graph-max-bs-prefill"], threshold)
                 if timed.get("SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV") == "5":
                     self.assertEqual(tp, 8)

@@ -56,6 +56,14 @@ POOL = {
     "router": {"kind": "pool", "params": {"cap": 2}},
     "kvstore": {"gib_per_rank": 60},
 }
+MIXED = copy.deepcopy(POOL)
+MIXED["roles"]["agg"]["args"]["max-running-requests"] = 1
+MIXED["roles"]["agg"]["variant"] = {
+    "workers": 1,
+    "args": {"max-running-requests": 4},
+    "env": {"SGLANG_HICACHE_SWA_HOST_RATIO": "0.2"},
+}
+MIXED["router"] = {"kind": "pool", "policy": "overflow"}
 
 
 def resolve(patch, point="fleetc20test"):
@@ -120,6 +128,51 @@ class RenderTest(unittest.TestCase):
             env["RECIPE_FINGERPRINT"],
             resolve(other)["client_env"]["RECIPE_FINGERPRINT"],
         )
+
+    def test_variant(self):
+        cfg = resolve(MIXED)
+        self.assertEqual(cfg["physical_gpus"], 24)
+        self.assertEqual(cfg["layout_label"], "2x agg TP8 EP8 + 1x agg variant TP8 EP8")
+        self.assertEqual(fleet_server.router_argv(cfg, {})[-1], "1,1,4")
+        self.assertEqual(len(fleet_server.router_argv(resolve(POOL), {})), 7)
+        hosts = [f"h{i}" for i in range(cfg["nodes"])]
+        layout = fleet_server.place(cfg, hosts, [f"10.0.0.{i + 1}" for i in range(cfg["nodes"])])
+        specs = [fleet_server.launch(cfg, "s", layout, r, "/m", "/d", "agentx") for r in (0, 2, 4, 5)]
+        self.assertEqual(
+            [fleet_server.flag(s["argv"], "max-running-requests") for s in specs],
+            ["1", "1", "4", "4"],
+        )
+        self.assertEqual(specs[2]["env"]["SGLANG_HICACHE_SWA_HOST_RATIO"], "0.2")
+        self.assertEqual(server.simulation(specs[0]["env"]), server.simulation(specs[2]["env"]))
+        for change in (
+            {"workers": 3},
+            {"args": {"speculative-dspark-block-size": 6}},
+            {"args": {"kv-cache-dtype": "auto"}},
+            {"args": {}, "env": {}},
+        ):
+            patch = copy.deepcopy(MIXED)
+            patch["roles"]["agg"]["variant"].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                resolve(patch)
+        with self.assertRaisesRegex(ValueError, "variant"):
+            resolve({**POOL, "router": MIXED["router"]})
+        with self.assertRaisesRegex(ValueError, "pool router"):
+            resolve({**MIXED, "router": {"kind": "sgl-router"}})
+
+    def test_overflow_policy(self):
+        policy = fleet_render.module(HERE / "fleet/policies/overflow.py").make_policy({})
+
+        class Item:
+            def __init__(self, **fields):
+                self.__dict__.update(fields)
+
+        workers = [Item(inflight=[], served=0, cap=c) for c in (1, 1, 3)]
+        queue = [Item(id=i, home=-1, resident=[0, 0, 0]) for i in range(6)]
+        out, wake = policy.schedule(0.0, queue, workers)
+        self.assertEqual(out, [(0, 0), (1, 1), (2, 2), (3, 2), (4, 2)])
+        self.assertIsNone(wake)
+        out, _ = policy.schedule(0.0, [Item(id=0, home=-1, resident=[0, 64, 0])], workers)
+        self.assertEqual(out, [(0, 1)])
 
     def test_attention_groups(self):
         patch = copy.deepcopy(PD)
@@ -327,7 +380,7 @@ class DeployTest(Scratch):
         return cfg, run, layout
 
     def test_pairing(self):
-        for patch in (PD, POOL):
+        for patch in (PD, POOL, MIXED):
             cfg, timed, _ = self.deploy(patch, "agentx", "1")
             _, native, _ = self.deploy(patch, "native", "2")
             a = compare_runs.fleet_identity(timed, cfg, "1")
@@ -345,7 +398,7 @@ class DeployTest(Scratch):
     def test_client(self):
         with mock.patch.dict(os.environ, MODEL_DIR="/m"):
             import client
-        for patch in (PD, POOL):
+        for patch in (PD, POOL, MIXED):
             cfg, run, layout = self.deploy(patch, "agentx", "1")
             _, env, argv = client.plan_for(
                 cfg["key"],
@@ -387,7 +440,7 @@ class DeployTest(Scratch):
         self.assertAlmostEqual(qualify.realized_acceptance(run), 4.07)
 
     def test_native(self):
-        for patch in (PD, POOL):
+        for patch in (PD, POOL, MIXED):
             cfg, run, layout = self.deploy(patch, "native", "2")
             target = quality.plan(run / "reference.json")
             self.assertEqual(

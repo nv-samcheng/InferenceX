@@ -47,5 +47,16 @@
         "installed": "8e289962eb1a0bebaabfad19eeb06b0c74fed9829571f269a7689edb58005830"
       }
     }
+  },
+  "wide-exact-v2": {
+    "requires": {
+      "SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M": "19"
+    },
+    "files": {
+      "include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh": {
+        "original": "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e",
+        "installed": "533a298ab508047896d07849ee9c9f38158ee1e25762edf9d106464f206f76a6"
+      }
+    }
   }
 }

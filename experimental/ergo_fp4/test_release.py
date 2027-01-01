@@ -229,10 +229,10 @@ class ReviewedTest(Scratch):
             "SGLANG_OPT_ERGO_MEGA_MOE_DP": "broadcast",
             "SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS": "64",
         }
-        for a, env in ((args, draft), (args, fused), (wide, split)):
+        for a, env in ((args, draft), (wide, draft), (args, fused), (wide, split)):
             render.check_combinations({"args": a, "env": env})
         for a, env in (
-            (wide, draft),
+            ({**wide, "attn-dp-size": 4}, draft),
             ({**args, "speculative-dspark-block-size": 6}, draft),
             (args, {**fused, "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "0"}),
             ({**args, "disaggregation-mode": "decode"}, fused),
@@ -296,6 +296,21 @@ class QualifyTest(Scratch):
         ):
             with self.assertRaises(ValueError):
                 qualify.phase(bad)
+        stuck = (
+            "Phase profiling timed out, cancelling all credits. Stats: "
+            "sent=4803, completed=4799, cancelled=0, in_flight=4\n"
+            "Timeout waiting 10.0s for cancelled credits to return. Forcing phase completion.\n"
+        )
+        stats = qualify.phase(stuck + log(cancelled=1))
+        self.assertEqual((stats["cancelled"], stats["unreturned_cancellations"]), (3, 2))
+        for bad in (
+            stuck + log(cancelled=1, grace=False),
+            stuck + log(cancelled=1, sent=4804),
+            stuck.replace("in_flight=4", "in_flight=3") + log(cancelled=1),
+            stuck.splitlines(True)[0] + log(cancelled=1),
+        ):
+            with self.assertRaises(ValueError):
+                qualify.phase(bad)
 
     def test_load(self) -> None:
         text = (
@@ -336,6 +351,22 @@ class QualifyTest(Scratch):
             self.assertEqual(
                 qualify.missing_markers(self.dir, cfg, layout), ["decode0/dp1: engaged"]
             )
+            (self.dir / "reviewed.yaml").write_text("expect_every_rank: {SGLANG_X: 'on .*mode=1'}\n")
+            cfg = {"official": {"roles": {"agg": {"env": {"SGLANG_X": "1"}}}}}
+            layout = {"servers": ["a", "b"]}
+            lines = [f"[t TP{r} EP{r}] on x mode=1\n" for r in range(8)]
+            (self.dir / "server.log").write_text("".join(lines[:4]))
+            (self.dir / "server-rank1.log").write_text("".join(lines[4:7] * 2))
+            self.assertEqual(
+                qualify.missing_markers(self.dir, cfg, layout),
+                ["agg host 1: on .*mode=1 on 3 of 4 ranks"],
+            )
+            (self.dir / "server-rank1.log").write_text("".join(lines[4:]))
+            self.assertEqual(qualify.missing_markers(self.dir, cfg, layout), [])
+            self.assertEqual(qualify.fallbacks(self.dir), [])
+            (self.dir / "reviewed.yaml").write_text("fallbacks: ['-> serial', 'off$']\n")
+            (self.dir / "server-rank1.log").write_text("[t TP4] 64 rows -> serial\n")
+            self.assertEqual(qualify.fallbacks(self.dir), ["server-rank1.log: 64 rows -> serial"])
 
     def test_reproduction(self) -> None:
         def trial(job: str, output: int) -> dict:

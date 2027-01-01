@@ -67,6 +67,15 @@ TRANSPORT = {
     "SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE": "100000",
     "SGLANG_DISAGGREGATION_WAITING_TIMEOUT": "100000",
 }
+# Settings that a variant of an aggregated worker shares with the rest of its pool.
+SHARED_ARGS = {
+    "tensor-parallel-size",
+    "expert-parallel-size",
+    "attn-dp-size",
+    "speculative-dspark-block-size",
+    "enable-hierarchical-cache",
+    "hicache-size",
+}
 ROUTER_KEYS = {
     "sgl-router": {"kind", "args", "buckets"},
     "pool": {"kind", "policy", "params", "tokens_per_byte"},
@@ -153,7 +162,18 @@ def role_spec(name: str, spec: Json, base: Json) -> Json:
     # Same boundary rule as single-worker recipes: graphs may cross the sequence-parallel
     # threshold only on the sequence-parallel graph path.
     threshold = int(e.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048"))
-    if not a.get("disable-prefill-cuda-graph") and a.get("moe-a2a-backend") == "megamoe":
+    if a.get("moe-a2a-backend") == "none" and e.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1":
+        buckets = a.get("cuda-graph-bs-prefill") or []
+        check(
+            a.get("disable-prefill-cuda-graph") is False
+            and a.get("cuda-graph-backend-prefill") == "breakable"
+            and all(type(b) is int and b > 0 for b in buckets)
+            and buckets == sorted(set(buckets))
+            and threshold - 1 in buckets
+            and buckets[-1] == a.get("cuda-graph-max-bs-prefill"),
+            f"{name}: sequence-parallel graphs need ordered buckets up to the limit",
+        )
+    elif not a.get("disable-prefill-cuda-graph") and a.get("moe-a2a-backend") == "megamoe":
         limit = a.get("cuda-graph-max-bs-prefill", 0)
         if e.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1":
             buckets = a.get("cuda-graph-bs-prefill") or []
@@ -172,12 +192,15 @@ def role_spec(name: str, spec: Json, base: Json) -> Json:
     lifted = render.superseded(role)
     if e.get("SGLANG_OPT_ERGO_EP8_REPLICAS", "0") != "0" and "replicas" not in lifted:
         # Replica placement is voted on during prefill, which a decode worker never runs.
-        check(
-            name == "agg" and tp == ep == 8,
-            f"{name}: EP8 replicas need an aggregated TP8 worker",
+        votes = name == "agg" or (
+            name == "decode" and e.get("SGLANG_OPT_ERGO_EP8_REPLICAS_DECODE") == "1"
         )
         check(
-            all(e.get(k) == v for k, v in render.EP8_REPLICAS.items()),
+            votes and tp == ep == 8,
+            f"{name}: EP8 replicas need an aggregated TP8 worker or decode-driven refresh",
+        )
+        check(
+            render.replicas_complete(e),
             f"{name}: incomplete replicas",
         )
         check(
@@ -207,6 +230,32 @@ def role_spec(name: str, spec: Json, base: Json) -> Json:
             f"{name}: tile and coalescing options require the persistent expert path",
         )
     return role
+
+
+def variant_spec(name: str, spec: Json, base: Json, role: Json) -> Json:
+    """Settings of the last workers of a pool, which may differ from the others."""
+    variant = spec["variant"]
+    check(name == "agg" and set(variant) <= {"workers", "args", "env"}, "unknown variant setting")
+    count = variant.get("workers")
+    check(type(count) is int and 0 < count < spec["workers"], "variant worker count")
+    args = variant.get("args") or {}
+    check(not SHARED_ARGS & args.keys(), "a variant keeps the pool's shape, depth and host cache")
+    merged = {
+        **{k: v for k, v in spec.items() if k != "variant"},
+        "args": {**(spec.get("args") or {}), **args},
+        "env": {**(spec.get("env") or {}), **(variant.get("env") or {})},
+    }
+    other = role_spec(name, merged, base)
+    render.check_combinations(other, spec.get("deepgemm"))
+    if "deepgemm" in spec:
+        render.deepgemm_overlay(spec["deepgemm"], other["env"])
+    check_borrowing({name: other}, {name: spec["workers"]})
+    check(other != role, "the variant equals the other workers")
+    check(
+        all(type(r["args"].get("max-running-requests")) is int for r in (role, other)),
+        "a pool with a variant needs max-running-requests",
+    )
+    return {"first": spec["workers"] - count, "args": other["args"], "env": other["env"]}
 
 
 def router_spec(spec: Json, roles: dict[str, Json], counts: dict[str, int]) -> Json:
@@ -322,13 +371,17 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
     )
     disagg = names != ["agg"]
     catalog = yaml.safe_load((HERE / CATALOG).read_text())
-    bases, roles, overlays = {}, {}, {}
+    bases, roles, overlays, variant = {}, {}, {}, None
     for name in names:
-        spec = patch["roles"][name]
+        full = spec = patch["roles"][name]
+        if "variant" in spec:
+            spec = {k: v for k, v in spec.items() if k != "variant"}
         check(spec.get("base") in catalog, f"{name}: unknown base recipe")
         bases[name] = render.resolve(ix, spec["base"], catalog[spec["base"]], revision)
         roles[name] = role_spec(name, spec, bases[name])
         render.check_combinations(roles[name], spec.get("deepgemm"))
+        if "variant" in full:
+            variant = variant_spec(name, full, bases[name], roles[name])
         if "deepgemm" in spec:
             overlays[name] = render.deepgemm_overlay(spec["deepgemm"], roles[name]["env"])
     check(
@@ -364,6 +417,13 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
     }
     if "kvstore" in patch:
         fleet["kvstore"] = store_spec(patch["kvstore"], roles)
+    if variant:
+        check(fleet["router"]["kind"] == "pool", "a variant needs the pool router")
+        fleet["variant"] = variant
+    check(
+        variant or fleet["router"].get("policy") != "overflow",
+        "the overflow policy needs a pool with a variant",
+    )
     official["ergo_fleet"] = fleet
     official.pop("ergo_deepgemm", None)
     if overlays:
@@ -398,7 +458,12 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
             dram += host_pool_gb(roles[name]) * tp * count
         dram += fleet.get("kvstore", {}).get("gib_per_rank", {}).get(name, 0) * tp * count
         dp = f" DP{a['attn-dp-size']}" if a.get("attn-dp-size", 1) > 1 else ""
-        label.append(f"{count}x {name} TP{tp}{dp} EP{a['expert-parallel-size']}")
+        shape = f"TP{tp}{dp} EP{a['expert-parallel-size']}"
+        if variant:
+            label.append(f"{variant['first']}x {name} {shape}")
+            label.append(f"{count - variant['first']}x {name} variant {shape}")
+        else:
+            label.append(f"{count}x {name} {shape}")
     bench = official["benchmark"]
     for key in (
         "KV_OFFLOAD_BACKEND",
@@ -440,6 +505,8 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
             "unexpected acceptance setting",
         )
         roles[name]["env"][var] = json.loads(value)
+        if variant:
+            variant["env"][var] = json.loads(value)
     client = dict(
         env,
         TOKENIZER="/path/to/Ergo",

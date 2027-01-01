@@ -34,8 +34,11 @@ def single(template="tp8c14", args=None, env=None):
 
 def fleet(roles):
     patch = {"roles": roles, "router": {"kind": "sgl-router"}}
+    if "variant" in roles.get("agg", {}):
+        patch["router"] = {"kind": "pool", "policy": "overflow"}
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "points.yaml").write_text(yaml.safe_dump(BASES))
+        (Path(tmp) / "fleet").symlink_to(exact.HERE / "fleet")
         with mock.patch.object(fleet_render, "HERE", Path(tmp)):
             config = fleet_render.resolve(IX, "fleetc40test", patch, REV)
     exact.check_point(config, {r: render.stock_role(IX, s["base"]) for r, s in roles.items()})
@@ -72,16 +75,20 @@ class ExactTest(unittest.TestCase):
             "SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS": "200",
         }
         single(args=args, env=env)
+        single(args={**GRAPHS, "cuda-graph-bs-prefill": [512, 1024, 2047]})
+        single("tp8c1", args={"max-running-requests": 16, "cuda-graph-max-bs-decode": 16})
 
     def test_refused(self):
         for args, env in [
             ({**GRAPHS, "cuda-graph-max-bs-prefill": 2048}, {}),
             ({**GRAPHS, "cuda-graph-backend-prefill": "full"}, {}),
             ({"disable-prefill-cuda-graph": False}, {}),
+            ({**GRAPHS, "cuda-graph-bs-prefill": [1024, 512, 2047]}, {}),
+            ({**GRAPHS, "cuda-graph-bs-prefill": [1024, 2048]}, {}),
             ({"chunked-prefill-size": 2048}, {}),
             ({"schedule-policy": "random"}, {}),
             ({}, {"SGLANG_OPT_BQV_VERIFY": "0"}),
-            ({}, {"SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV": "5"}),
+            ({}, {"SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV": "3"}),
             ({}, {"SGLANG_ERGO_SP_REPLICATED_SHARED": "1"}),
             ({}, {"SGLANG_OPT_ERGO_TOP_P_SM103_PLAN": "1"}),
             ({}, {"SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS": None}),
@@ -90,8 +97,9 @@ class ExactTest(unittest.TestCase):
         ]:
             with self.subTest(args=args, env=env), self.assertRaises(ValueError):
                 single(args=args, env=env)
+        single("tp8c1", env={"SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS": "64"})
         with self.assertRaisesRegex(ValueError, "no evidence"):
-            single("tp8c1", env={"SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS": "64"})
+            single("tp8c1", env={"SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS": "0"})
 
     def test_shared_environment_and_depth(self):
         config = single()
@@ -144,6 +152,24 @@ class ExactTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "admitted range"):
             exact.admit(rules, "agg", "tp8-megamoe", "deepgemm", "c", settings)
+        rule = {"dp": [2], "max_rows": 32, "max_chunk": 8192, "without": ["SGLANG_Y"]}
+        wide = {**settings, "attn-dp-size": 2, "max-running-requests": 8}
+        wide["chunked-prefill-size"] = 8192
+        self.assertIsNone(exact.refusal(rule, "agg", "f", "1", wide))
+        for change, message in [
+            ({"attn-dp-size": 1}, "attention groups"),
+            ({"max-running-requests": 10}, "32 verify rows"),
+            ({"chunked-prefill-size": 16384}, "prefill chunks"),
+            ({"SGLANG_Y": "1"}, "excludes"),
+        ]:
+            with self.subTest(change=change):
+                self.assertIn(message, exact.refusal(rule, "agg", "f", "1", {**wide, **change}))
+        self.assertIsNone(
+            exact.refusal(rule, "decode", "f", "1", {**wide, "chunked-prefill-size": 16384})
+        )
+        self.assertIsNone(
+            exact.refusal({"requires": {"SGLANG_Y": None}}, "agg", "f", "1", settings)
+        )
 
     def test_fleet(self):
         decode = {
@@ -166,6 +192,8 @@ class ExactTest(unittest.TestCase):
         }
         fleet({"prefill": prefill, "decode": decode})
         fleet({"agg": {"base": "tp8c14", "workers": 2, "args": GRAPHS}})
+        variant = {"workers": 1, "args": {"max-running-requests": 8}}
+        fleet({"agg": {"base": "tp8c14", "workers": 2, "args": GRAPHS, "variant": variant}})
         linker = {
             **{k: v for k, v in decode["args"].items() if v is None},
             "enable-unified-cache-external-linker": True,
@@ -188,7 +216,23 @@ class ExactTest(unittest.TestCase):
                 {"prefill": prefill, "decode": {**decode, "base": "tp8c1", "env": {}}},
                 "one template family",
             ),
-            ({"prefill": prefill, "decode": {**decode, "args": wide, "env": {}}}, "no evidence"),
+            (
+                {
+                    "prefill": prefill,
+                    "decode": {**decode, "args": {**wide, "attn-dp-size": 4}, "env": {}},
+                },
+                "attention tensor",
+            ),
+            (
+                {
+                    "agg": {
+                        "base": "tp8c14",
+                        "workers": 2,
+                        "variant": {"workers": 1, "env": {"SGLANG_OPT_BQV_VERIFY": "0"}},
+                    }
+                },
+                "SGLANG_OPT_BQV_VERIFY",
+            ),
             (
                 {
                     "agg": {

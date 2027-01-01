@@ -97,6 +97,24 @@ EP8_REPLICAS = {
     "SGLANG_OPT_ERGO_EP8_REPLICAS_XOR": "1",
     "SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES": "2",
 }
+
+
+def replicas_complete(env: dict[str, str]) -> bool:
+    """Eight XOR replica slots with step voting, over the built-in or the exchange row range."""
+    if env.get("SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE", "0") == "0":
+        return all(env.get(k) == v for k, v in EP8_REPLICAS.items())
+    low = env.get("SGLANG_OPT_ERGO_EP_REPLICAS_MIN_ROWS", "1")
+    high = env.get("SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS", "8")
+    return (
+        env.get("SGLANG_OPT_ERGO_EP8_REPLICAS") == "8"
+        and env.get("SGLANG_OPT_ERGO_EP8_REPLICAS_XOR") == "1"
+        and env.get("SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES") in ("1", "2")
+        and low.isdigit()
+        and high.isdigit()
+        and 0 < int(low) <= int(high)
+    )
+
+
 FEATURES = {
     "SGLANG_ERGO_LONG_TEXT_THREADS": "4",
     "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS": "4096",
@@ -213,7 +231,10 @@ def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None
         "expert placement was reviewed for TP8 EP8 only",
     )
     check(
-        not on("DSPARK_FUSED_MARKOV_STEP") or args.get("max-running-requests", 0) <= 8,
+        not on("DSPARK_FUSED_MARKOV_STEP")
+        or args.get("max-running-requests", 0) <= 8
+        # The official FlashInfer template enables the fused step without a batch limit.
+        or args.get("moe-a2a-backend") == "none",
         "the fused Markov step was reviewed for at most eight running requests",
     )
     check(
@@ -254,13 +275,13 @@ def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None
     check(
         not on("ERGO_DRAFT")
         or (
-            tp == width == 8
+            width == 8
             and on("DFLASH_AR_NORM_FUSION")
             and not on("ERGO_PD_OVERLAP")
             and args.get("disaggregation-mode") != "prefill"
             and args.get("speculative-dspark-block-size") in (7, 8)
         ),
-        "the draft stages were reviewed for plain TP8 at DSpark depth 7 or 8 on a full GPU",
+        "the draft stages need attention groups of eight at DSpark depth 7 or 8 on a full GPU",
     )
     check(
         not on("ERGO_SP_FUSED_MIN_TOKENS")
@@ -312,6 +333,17 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     peer = int(env.get(peer_key, "4096"))
     if "prefill-graphs" in lifted:
         pass
+    elif "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch and args["moe-a2a-backend"] == "none":
+        check(
+            args.get("disable-prefill-cuda-graph") is False
+            and args.get("cuda-graph-backend-prefill") == "breakable"
+            and isinstance(buckets, list)
+            and all(type(b) is int and b > 0 for b in buckets)
+            and buckets == sorted(set(buckets))
+            and threshold - 1 in buckets
+            and buckets[-1] == args.get("cuda-graph-max-bs-prefill"),
+            "SP graph needs ordered buckets below the SP threshold and up to the limit",
+        )
     elif "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch:
         check(
             tp == 8
@@ -335,8 +367,16 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
         )
         if peer_key in env:
             check(peer - 1 in buckets, "SP graph needs a bucket just below peer exchange")
-    else:
-        check("cuda-graph-bs-prefill" not in args, "explicit buckets require SP graph")
+    elif "cuda-graph-bs-prefill" in args:
+        check(
+            isinstance(buckets, list)
+            and buckets
+            and all(type(b) is int and b > 0 for b in buckets)
+            and buckets == sorted(set(buckets))
+            and buckets[-1] == args.get("cuda-graph-max-bs-prefill")
+            and buckets[-1] < min(threshold, 2048),
+            "explicit buckets must be ordered, end at the limit and stay below 2048",
+        )
     extra = patch.keys() & FEATURES.keys()
     original = {"SGLANG_OPT_ERGO_PE_PRUNE_FC2", "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP"}
     pe = bool(patch.keys() & (PE8.keys() - original))
@@ -352,7 +392,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
         return
     check(tp == 8 and role["nodes"] == 2, "extensions require TP8")
     check(
-        all(patch[k] == FEATURES[k] or (k == peer_key and k in admitted) for k in extra),
+        all(patch[k] == FEATURES[k] or k in admitted for k in extra),
         "unexpected feature setting",
     )
     if "SGLANG_OPT_ERGO_PE_T16" in extra:
@@ -380,7 +420,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             "routed replicas cannot use persistent experts",
         )
         check(
-            all(patch.get(k) == v for k, v in EP8_REPLICAS.items())
+            replicas_complete(patch)
             and args["moe-a2a-backend"] == "megamoe"
             and env.get("SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE") == "1"
             and env.get("SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR") == "1",

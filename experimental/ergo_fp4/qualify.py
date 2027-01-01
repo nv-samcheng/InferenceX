@@ -90,6 +90,24 @@ def phase(log: str) -> Json:
     total = int(sent[0].replace(",", ""))
     completed = int(f["final_requests_completed"])
     cancelled = int(f["final_requests_cancelled"])
+    unreturned = 0
+    if total > completed + cancelled and f["grace_period_timeout_triggered"] == "True":
+        # The client may give up waiting for the credits it cancelled at the end of the drain.
+        left = re.findall(
+            r"Phase profiling timed out, cancelling all credits\. Stats: "
+            r"sent=(\d+), completed=(\d+), cancelled=(\d+), in_flight=(\d+)",
+            log,
+        )
+        if len(left) == 1 and "Timeout waiting 10.0s for cancelled credits to return" in log:
+            at_sent, at_done, at_cancelled, flying = map(int, left[0])
+            if (
+                at_sent == total
+                and at_done + at_cancelled + flying == total
+                and at_done <= completed
+                and at_cancelled <= cancelled
+            ):
+                unreturned = total - completed - cancelled
+                cancelled += unreturned
     require(total == completed + cancelled and completed > 0, "unaccounted requests")
     require(
         not cancelled or f["grace_period_timeout_triggered"] == "True",
@@ -102,6 +120,7 @@ def phase(log: str) -> Json:
         errors=int(f["final_request_errors"]),
         timer_drift_ns=drift,
         drain_s=(end - stop) / 1e9,
+        **({"unreturned_cancellations": unreturned} if unreturned else {}),
     )
 
 
@@ -154,25 +173,36 @@ def fleet_traffic(run: Path, layout: Json) -> dict[str, float]:
 
 def missing_markers(run: Path, cfg: Json, layout: Json) -> list[str]:
     """Engagement messages that an enabled option should have logged on each worker."""
-    table = (yaml.safe_load((HERE / "reviewed.yaml").read_text()) or {}).get("expect") or {}
-    roles = cfg["official"]["roles"]
+    reviewed = yaml.safe_load((HERE / "reviewed.yaml").read_text()) or {}
+    table = reviewed.get("expect") or {}
+    every = reviewed.get("expect_every_rank") or {}
+    hosts = {}
+    roles = dict(cfg["official"]["roles"])
     if "ergo_fleet" in cfg["official"]:
         lead = "decode0" if "decode" in roles else "agg0"
         logs = []
+        variant = cfg["official"]["ergo_fleet"].get("variant")
         for w in layout["workers"]:
+            key = w["role"]
+            if variant and w["idx"] >= variant["first"]:
+                key = "variant"
+                roles[key] = variant
             # Each attention-DP group logs on its own first host.
             groups = roles[w["role"]].get("args", {}).get("attn-dp-size", 1)
+            span = len(w["nodes"]) // groups
             for i in range(groups):
-                rank = w["first"] + i * (len(w["nodes"]) // groups)
+                rank = w["first"] + i * span
+                hosts[w["name"] + (f"/dp{i}" if groups > 1 else "")] = range(rank + 1, rank + span)
                 logs.append(
                     (
                         w["name"] + (f"/dp{i}" if groups > 1 else ""),
-                        w["role"],
+                        key,
                         "server.log" if w["name"] == lead and not i else f"server-rank{rank}.log",
                     )
                 )
     else:
         logs = [("agg", "agg", "server.log")]
+        hosts["agg"] = range(1, len(layout.get("servers", [])))
     missing = []
     for name, role, log in logs:
         env = roles[role]["env"]
@@ -180,7 +210,35 @@ def missing_markers(run: Path, cfg: Json, layout: Json) -> list[str]:
         if wanted:
             text = (run / log).read_text(errors="replace")
             missing += [f"{name}: {m}" for m in wanted if m not in text]
+        patterns = [m for k, m in every.items() if env.get(k, "0") not in ("0", "")]
+        if patterns:
+            # Options that fall back rank by rank must engage on all four ranks of every host.
+            for i, part in enumerate([log, *(f"server-rank{r}.log" for r in hosts[name])]):
+                text = (run / part).read_text(errors="replace")
+                for m in patterns:
+                    ranks = {r for line in text.splitlines() if re.search(m, line)
+                             for r in re.findall(r"\bTP(\d+)\b", line.split("]")[0])}
+                    if len(ranks) < 4:
+                        missing.append(f"{name} host {i}: {m} on {len(ranks)} of 4 ranks")
     return missing
+
+
+def fallbacks(run: Path) -> list[str]:
+    """Log messages showing that an enabled option fell back to another path."""
+    reviewed = yaml.safe_load((HERE / "reviewed.yaml").read_text()) or {}
+    patterns = reviewed.get("fallbacks") or []
+    if not patterns:
+        return []
+    pattern = re.compile("|".join(f"(?:{p})" for p in patterns))
+    found = {}
+    for log in sorted(run.glob("server*.log")):
+        text = log.read_text(errors="replace")
+        if pattern.search(text):
+            for line in text.splitlines():
+                if pattern.search(line):
+                    found.setdefault(log.name, line.split("] ", 1)[-1].strip()[:160])
+                    break
+    return [f"{log}: {line}" for log, line in found.items()]
 
 
 def finished(run: Path) -> None:
@@ -338,7 +396,13 @@ def timed(run: Path) -> Json:
         fleet.update(layout=cfg["layout_label"], worker_requests=fleet_traffic(run, layout))
         if not all(fleet["worker_requests"].values()):
             review.append("a fleet worker served no requests")
+        variant = cfg["official"]["ergo_fleet"].get("variant")
+        if variant:
+            done = fleet["worker_requests"]
+            moved = sum(done[w["name"]] for w in layout["workers"] if w["idx"] >= variant["first"])
+            fleet["variant_share"] = round(moved / max(sum(done.values()), 1), 4)
     review += [f"missing log marker {m}" for m in missing_markers(run, cfg, layout)]
+    review += [f"fallback logged in {m}" for m in fallbacks(run)]
     return dict(
         job=job,
         point=cfg["key"].removesuffix("final"),

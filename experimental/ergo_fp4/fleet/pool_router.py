@@ -1,6 +1,6 @@
-"""Admission router for a fleet of identical aggregated SGLang workers. Stdlib only.
+"""Admission router for a fleet of aggregated SGLang workers. Stdlib only.
 
-Usage: FLEET_RUN=RUN python3 pool_router.py POLICY PARAMS_JSON TOKENS_PER_BYTE
+Usage: FLEET_RUN=RUN python3 pool_router.py POLICY PARAMS_JSON TOKENS_PER_BYTE [CAP,CAP,...]
 
 Generation requests wait in one global queue until the policy assigns a worker.
 Request and response bodies pass through unchanged. Other paths go to the first worker.
@@ -44,6 +44,7 @@ class Worker:
         self.inflight = []
         self.served = 0
         self.idle = []  # pooled upstream connections
+        self.cap = None  # admission limit of this worker, known in mixed pools
 
 
 # ---------------------------------------------------------------- prompt fingerprint
@@ -225,9 +226,12 @@ def find_usage(tail):
 
 # ---------------------------------------------------------------- router
 class Router:
-    def __init__(self, run, layout, policy, params, ratio):
+    def __init__(self, run, layout, policy, params, ratio, caps=None):
         self.run = run
         self.workers = [Worker(i, w["head_ip"], int(w["port"])) for i, w in enumerate(layout["workers"])]
+        if caps is not None:
+            for w, cap in zip(self.workers, caps, strict=True):
+                w.cap = cap
         self.index = PrefixIndex(len(self.workers))
         self.sessions = {}
         self.queue = []
@@ -507,7 +511,8 @@ class Router:
 async def main():
     run = Path(os.environ["FLEET_RUN"])
     layout = json.loads((run / "layout.json").read_text())
-    router = Router(run, layout, sys.argv[1], json.loads(sys.argv[2]), float(sys.argv[3]))
+    caps = [int(c) for c in sys.argv[4].split(",")] if len(sys.argv) > 4 else None
+    router = Router(run, layout, sys.argv[1], json.loads(sys.argv[2]), float(sys.argv[3]), caps)
     srv = await asyncio.start_server(router.handle, "0.0.0.0", int(layout["router_port"]), limit=1 << 20, backlog=1024)
     log(f"listening on {layout['router_port']} with {len(router.workers)} workers")
     stop = asyncio.Event()
