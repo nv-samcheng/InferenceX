@@ -122,6 +122,31 @@ class RecipeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     resolve(IX, point, patch, "0" * 40)
 
+    def test_colocated_client(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        dedicated = resolve(IX, "tp8c64spgrep", points["tp8c64spgrep"], "0" * 40)
+        patch = dict(copy.deepcopy(points["tp8c64spgrep"]), client="colocated")
+        colocated = resolve(IX, "tp8c64spgrep", patch, "0" * 40)
+        self.assertTrue(dedicated["dedicated_client"])
+        self.assertFalse(colocated["dedicated_client"])
+        self.assertEqual(colocated["nodes"], dedicated["nodes"] - 1)
+        self.assertEqual(colocated["physical_gpus"], dedicated["physical_gpus"])
+        self.assertNotIn("placement", colocated["official"]["benchmark"])
+        self.assertEqual(
+            colocated["official"]["roles"]["agg"], dedicated["official"]["roles"]["agg"]
+        )
+        self.assertEqual(colocated["example_argv"], dedicated["example_argv"])
+        self.assertNotEqual(
+            colocated["client_env"]["RECIPE_FINGERPRINT"],
+            dedicated["client_env"]["RECIPE_FINGERPRINT"],
+        )
+        with self.assertRaises(ValueError):
+            resolve(IX, "tp8c64spgrep", dict(patch, client="dedicated"), "0" * 40)
+        self.assertEqual(points["tp8c64spgrepcolo"], patch)
+        twin = resolve(IX, "tp8c64spgrepcolo", points["tp8c64spgrepcolo"], "0" * 40)
+        self.assertEqual(twin["official"], colocated["official"])
+        self.assertFalse(twin["dedicated_client"])
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)

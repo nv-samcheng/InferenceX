@@ -98,10 +98,10 @@ Supply its recorded digest as `PIN`. Each attempt requests exactly `nodes` hosts
 The first one or two hosts run SGLang with four GPUs each, including the draft. A dedicated
 CPU client, where requested by the recipe, runs on one additional host. Keep both allocated and
 serving GPU counts. Divide throughput by all GPUs participating in inference.
-When `CLIENT` differs from `HEAD`, the timed and native client wrappers set
-`CUDA_VISIBLE_DEVICES=` in their clean environments. Verify the empty value in
-`client/metadata.json` under `env` for dedicated AgentX clients. Colocated clients
-and SGLang retain their existing device visibility.
+The timed and native client wrappers always set `CUDA_VISIBLE_DEVICES=` in their clean
+environments, whether the client runs on a dedicated host or on the head serving host
+(`client: colocated`). Verify the empty value in `client/metadata.json` under `env`.
+SGLang retains its device visibility.
 
 Run once for each mode on the submission host. Where a site lease manager is required, pass the
 same `sbatch` arguments through that manager with the recorded job name and lease comment.

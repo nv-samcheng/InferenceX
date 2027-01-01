@@ -163,10 +163,14 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     source = ix / "benchmarks/multi_node/srt-slurm-recipes" / master["srt-recipe-dir"] / filename
     data = yaml.safe_load(source.read_text())
     cfg = deep_merge(data["base"], data[selector])
-    check(set(patch) <= {"template", "env", "args"}, "unknown patch key")
+    check(set(patch) <= {"template", "env", "args", "client"}, "unknown patch key")
     check(set(patch.get("args", {})) <= ARGS, "unsupported serving argument")
     check(set(patch.get("env", {})) <= ENV, "unsupported environment key")
-    role = deep_merge(cfg["roles"]["agg"], {k: v for k, v in patch.items() if k != "template"})
+    if "client" in patch:
+        # A colocated CPU client runs on the head serving host instead of reserving a GB300 host.
+        check(patch["client"] == "colocated", "client placement must be colocated")
+        cfg["benchmark"].pop("placement", None)
+    role = deep_merge(cfg["roles"]["agg"], {k: v for k, v in patch.items() if k in ("env", "args")})
     cfg["roles"]["agg"] = role
     args = role["args"]
     if not args.get("enable-hierarchical-cache") and row["kv-offloading"] == "dram":

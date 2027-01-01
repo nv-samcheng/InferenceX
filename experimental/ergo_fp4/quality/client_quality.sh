@@ -31,10 +31,8 @@ if [[ $1 == stage ]]; then
     cp "$ax/installed.txt" "$RELEASE/client.sha256" "$RUN/quality/"
 fi
 cd "$ax/work"
-mask=()
-if [[ ${CLIENT:-$HEAD} != "$HEAD" ]]; then
-    mask+=(CUDA_VISIBLE_DEVICES=)
-fi
+# The native client is CPU-only, on a dedicated host and on the head serving host alike.
+mask=(CUDA_VISIBLE_DEVICES=)
 exec env -i "${mask[@]}" HOME="$ax/home" TMPDIR="$ax/tmp" PATH="$ax/venv/bin:/usr/bin:/bin" \
     VIRTUAL_ENV="$ax/venv" PYTHONPATH="$ax/ix" PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 TZ=UTC LANG=C.UTF-8 HF_HOME="$ax/hf" HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
