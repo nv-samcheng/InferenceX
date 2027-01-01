@@ -14417,16 +14417,6 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5547
 
 - config-keys:
-    - ergo-fp4-gb200-sglang-agentic-dspark
-  scenario-type:
-    - agentic-coding
-  description:
-    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB200 SGLang AgentX: one SGLang instance across two trays, TP8/EP8 with DeepGEMM and DeepEP v2 in hybrid mode, at concurrency 1, 4, 8, 16, 32 and 64, with max-running-requests at 2x concurrency (minimum 64) for subagent fan-out and mem-fraction-static 0.70, on lmsysorg/sglang:nightly-dev-cu13-20261212-ef615896 (sha256:439f64f30053fcf3bdf291232a1aaf03f74bb60646d2f5af86e58886455d400e). The vLLM entry's four-tray points are not mirrored."
-    - "The image is patched at launch by a setup script, which the no-engine-patch rule does not allow: it applies sgl-project/sglang#57396 (--kv-cache-dtype-skip-layers) and its unmerged follow-up (per-layer KV dtype in FlashInfer prefill, --disable-kv-cache-fp8-query). Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16, BF16 query on FlashInfer prefill and trtllm_mha decode, 1,048,576-token context."
-    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark in its own BF16 KV pool; throughput runs use the ergo golden AL curve from #5344."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5579
-
-- config-keys:
     - qwen3.8next-fp8-b200-dynamo-sglang-agentic-agg-mtp
   scenario-type:
     - agentic-coding
@@ -14513,13 +14503,3 @@
     - "Add TP2/EP2 concurrency 3 (no KV offload, max-running-requests and cuda-graph-max-bs-decode 1), TP2/EP2 concurrency 50, 52, 96 and 112 (HiCache DRAM offload, 430 GB), and TP1/EP1 concurrency 6 (no KV offload) and 10, 16 and 20 (HiCache DRAM offload, 185 GB), all with hybrid-cache-checkpoints-level: 3."
     - "KV-cache and indexer dtypes: existing TP4/EP4 concurrency 2 switches from default BF16 KV to kv-cache-dtype: fp8_e4m3 and speculative-draft-kv-cache-dtype: fp8_e4m3, lowers max-running-requests and cuda-graph-max-bs-decode from 4 to 1, and sets hybrid-cache-checkpoints-level: 3; all new TP1/EP1 points (c6, c10, c16, c20) and TP2/EP2 c50, c52, c96 and c112 run fp8_e4m3 target and draft KV (existing TP2 c24, c32 and c48 retain fp8_e4m3 KV with explicit KV_OFFLOAD_DRAM_SIZE: 400GB, while TP4 c1 and TP2 c1, c3, c4, c8 and c16 keep default BF16 KV); TP2/EP2 c50, c52, c96 and c112 also set qsa-indexer-dtype: fp8_e4m3."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5488
-
-- config-keys:
-    - ergo-fp4-gb300-sglang-agentic-dspark
-  scenario-type:
-    - agentic-coding
-  description:
-    - "Add seven aggregated SGLang AgentX points for Amazon Ergo MXFP4 on GB300 using TP4/EP4 and TP8/EP8 with the native Ergo-dspark draft."
-    - "Use FlashInfer MXFP4 at concurrency 1 and DeepGEMM MegaMoE with HiCache DRAM write-back for the other points. The TP8/EP8 concurrency-36 point uses a dedicated benchmark client node."
-    - "Use BF16 attention queries, FP8 E4M3 global attention KV, BF16 sliding-window KV, and the BF16 draft and draft KV defaults. Use FP32 cross-GPU reduction accumulation and an FP32 LM head."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5629

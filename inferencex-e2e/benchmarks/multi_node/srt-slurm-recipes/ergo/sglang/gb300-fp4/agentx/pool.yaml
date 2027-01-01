@@ -1,0 +1,140 @@
+schema: 2
+name: ergo-fp4-gb300-sglang-agentx-pool
+identity:
+  model: {}
+  container: {}
+slurm:
+  time_limit: '6:00:00'
+health_check:
+  max_attempts: 720
+  interval_seconds: 10
+resources:
+  gpu_type: gb300
+  gpus_per_node: 4
+frontend:
+  type: sgl-router
+  enable_multiple_frontends: false
+  args:
+    request-timeout-secs: 14400
+    stream-idle-timeout-secs: 3600
+    stale-request-timeout-secs: 14400
+    retry-max-attempts: 1
+    disable-circuit-breaker: true
+    shutdown-drain-secs: 0
+    chat-routing: legacy
+    policy: load_based
+observability:
+  enabled: false
+  tachometer:
+    enabled: false
+engine: sglang
+sbatch_directives:
+  mem: '0'
+srun_options:
+  mem: '0'
+roles:
+  agg:
+    nodes: 4
+    workers: 2
+    gpus: 8
+    args:
+      served-model-name: Amazon-FMR/Ergo
+      load-format: safetensors
+      dtype: bfloat16
+      enable-fp32-lm-head: true
+      kv-cache-dtype: fp8_e4m3
+      context-length: 1048576
+      json-model-override-args: '{"max_position_embeddings":1048576}'
+      speculative-algorithm: DSPARK
+      speculative-draft-model-path: Amazon-FMR/Ergo-dspark
+      speculative-draft-model-revision: dd6ea892381880c614a3b6167efb37ebd6dc781f
+      speculative-draft-load-format: safetensors
+      tensor-parallel-size: 8
+      expert-parallel-size: 8
+      swa-kv-cache-dtype: bf16
+      speculative-dspark-block-size: 7
+      max-running-requests: 8
+      enable-unified-cache-external-linker: true
+      unified-cache-external-linker-backend: mooncake
+      speculative-draft-kv-cache-dtype: bf16
+    env:
+      MOONCAKE_PROTOCOL: rdma
+      MOONCAKE_DEVICE: '@fabric.rdma-devices'
+      MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
+services:
+- name: mooncake-master
+  type: mooncake-master
+  args:
+  - --default_kv_lease_ttl=10000
+  - --eviction_high_watermark_ratio=0.95
+  - --eviction_ratio=0.05
+  - --rpc_thread_num=64
+- name: kv-store-0
+  type: mooncake-store
+  placement:
+    node: agg
+  args:
+  - --port
+  - '8800'
+  env:
+    MOONCAKE_PROTOCOL: rdma
+    MOONCAKE_DEVICE: '@fabric.rdma-devices'
+    MOONCAKE_GLOBAL_SEGMENT_SIZE: 125440mb
+    MC_TCP_BIND_ADDRESS: '{node_ip}'
+  readiness:
+    port: 8800
+    timeout_seconds: 600
+- name: kv-store-1
+  type: mooncake-store
+  placement:
+    node: agg
+  args:
+  - --port
+  - '8801'
+  env:
+    MOONCAKE_PROTOCOL: rdma
+    MOONCAKE_DEVICE: '@fabric.rdma-devices'
+    MOONCAKE_GLOBAL_SEGMENT_SIZE: 125440mb
+    MC_TCP_BIND_ADDRESS: '{node_ip}'
+  readiness:
+    port: 8801
+    timeout_seconds: 600
+- name: kv-store-2
+  type: mooncake-store
+  placement:
+    node: agg
+  args:
+  - --port
+  - '8802'
+  env:
+    MOONCAKE_PROTOCOL: rdma
+    MOONCAKE_DEVICE: '@fabric.rdma-devices'
+    MOONCAKE_GLOBAL_SEGMENT_SIZE: 125440mb
+    MC_TCP_BIND_ADDRESS: '{node_ip}'
+  readiness:
+    port: 8802
+    timeout_seconds: 600
+- name: kv-store-3
+  type: mooncake-store
+  placement:
+    node: agg
+  args:
+  - --port
+  - '8803'
+  env:
+    MOONCAKE_PROTOCOL: rdma
+    MOONCAKE_DEVICE: '@fabric.rdma-devices'
+    MOONCAKE_GLOBAL_SEGMENT_SIZE: 125440mb
+    MC_TCP_BIND_ADDRESS: '{node_ip}'
+  readiness:
+    port: 8803
+    timeout_seconds: 600
+benchmark:
+  env:
+    AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"thinking":true},"temperature":1,"top_p":0.99}'
+    AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+    AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+    KV_OFFLOAD_DRAM_SIZE: 1960GB
+  placement:
+    node: dedicated

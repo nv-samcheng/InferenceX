@@ -282,6 +282,9 @@ def agentic_client_env(
         targets[volume] = target or str(volume_path(cluster, volume))
     # The power-window writer accepts results only below srt-slurm's log root, mounted at /logs.
     env = {"RESULT_DIR": "/logs/agentic"}
+    if request.model_prefix == "ergo" and request.framework == "sglang":
+        # The native Ergo client uses the framework's cache discovery.
+        return env
     for name, (volumes, unmounted) in _CLIENT_CACHES.items():
         env[name] = next((targets[volume] for volume in volumes if volume in targets), unmounted)
     return env

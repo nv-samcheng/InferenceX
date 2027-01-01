@@ -71,6 +71,16 @@ class Runtime:
 
 def bootstrap(runtime: Runtime) -> int:
     """Create ``runtime``'s venv from scratch; return ``uv venv``'s status, else 0."""
+    # Image-owned interpreters must never be deleted or provisioned at launch.
+    marker = runtime.root / "image-requirements.txt"
+    if os.environ.get("INFX_AGENTX_PREBUILT") == "1" and not marker.is_file():
+        raise BenchError("Missing AgentX image requirements manifest")
+    if marker.is_file():
+        if marker.read_bytes() != REQUIREMENTS.read_bytes() or not all(
+            _executable(path) for path in (runtime.python, runtime.agentx, runtime.hf)
+        ):
+            raise BenchError("AgentX image does not match this recipe checkout")
+        return 0
     uv_exe = uv.find(runtime.root / "uv" / "bin")
     shutil.rmtree(runtime.venv, ignore_errors=True)
     cache = runtime.root / "uv-cache"

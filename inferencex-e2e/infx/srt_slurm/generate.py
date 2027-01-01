@@ -262,7 +262,10 @@ def _apply_acceptance_and_validate(
 
     arguments = (
         []
+        # Ship native DSPARK acceptance for the Ergo server. The separately
+        # submitted AgentX throughput job still uses the official golden planner.
         if environment.get("SCENARIO_TYPE") == "video-generation"
+        or (environment.get("MODEL") == "Amazon-FMR/Ergo" and environment["FRAMEWORK"] == "sglang")
         else build_overrides(recipe, environment["FRAMEWORK"], environment)
     )
     pairs = list(zip(arguments[::2], arguments[1::2], strict=True))
@@ -323,6 +326,31 @@ def generate_recipes(
                 point, environment, root,
                 gpu_power=gpu_power, cpu_power_source=cpu_source, client_env=client_env,
             )  # fmt: skip
+            if (
+                point.get("model") == "Amazon-FMR/Ergo"
+                and point["framework"] == "sglang"
+                and environment.get("IS_AGENTIC") == "1"
+            ):
+                # Standalone SRT launches have no CI workflow to supply client inputs.
+                client = recipe["benchmark"]["env"]
+                client.update(
+                    MODEL=point["model"],
+                    MODEL_PREFIX=point["model-prefix"],
+                    PRECISION=point["precision"],
+                    FRAMEWORK=point["framework"],
+                    CONC=environment["CONC"],
+                    IS_AGENTIC="1",
+                    EVAL_ONLY="false",
+                    DURATION=str(point["duration"]),
+                    RESULT_FILENAME=point["exp-name"],
+                    KV_OFFLOADING=point["kv-offloading"],
+                    AIPERF_EXPERIMENTAL_FAST="0",
+                    AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS="3600",
+                    AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID="false",
+                    AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING="0",
+                )
+                if backend := point.get("kv-offload-backend"):
+                    client["KV_OFFLOAD_BACKEND"] = backend["name"]
             if fabric is not None:
                 recipe = resolve_fabric(recipe, fabric)
             # A video server is a recipe service, not an inference worker role.

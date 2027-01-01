@@ -1,4 +1,7 @@
 #  InferenceX™, Open Source Inference Research Platform / 开源推理研究平台
+
+[Amazon Ergo on GB300 – build, deployment matrix and AgentX validation](inferencex-e2e/docs/ergo-gb300.md)
+
 <p align="center">
   <a href="https://github.com/SemiAnalysisAI/InferenceX/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg"></a>
   <a href="https://github.com/SemiAnalysisAI/InferenceX/pulls"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
