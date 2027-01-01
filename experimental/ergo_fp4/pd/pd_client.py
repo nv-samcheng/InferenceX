@@ -178,6 +178,14 @@ def main(mode: str) -> int:
     layout = json.loads((root / "layout.json").read_text())
     result = root / "client"
     runtime = Runtime(Path(os.environ["AX"]))
+    require(
+        mode == "render"
+        or (
+            socket.gethostname().split(".")[0] == layout["client"]
+            and os.environ["CUDA_VISIBLE_DEVICES"] == ""
+        ),
+        "client placement",
+    )
     plan, env, argv = plan_for(point, cfg, layout, dict(os.environ), result, runtime)
     meta = dict(
         point=point,
