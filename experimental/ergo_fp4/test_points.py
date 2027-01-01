@@ -470,6 +470,36 @@ class RecipeTest(unittest.TestCase):
         ):
             self.assertEqual(env[name], value)
 
+    def test_f8_c78_point(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c78fgcolo"
+        cfg = resolve(IX, key, points[key], "0" * 40)
+        # Match the staged C78 AgentX and native pair, including decode widths.
+        self.assertEqual(
+            cfg["client_env"]["RECIPE_FINGERPRINT"],
+            "f7fe82aaebfd7b3136ac0881a8214b2c58235fb2eeb84468a2aa35ca38257751",
+        )
+        self.assertEqual((cfg["nodes"], cfg["physical_gpus"]), (2, 8))
+        self.assertFalse(cfg["dedicated_client"])
+        self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+        self.assertEqual(cfg["client_env"]["CONC"], "78")
+        role = cfg["official"]["roles"]["agg"]
+        self.assertEqual(
+            role["args"]["cuda-graph-bs-decode"],
+            list(range(1, 41)) + list(range(42, 65, 2)) + [68, 72, 76, 78],
+        )
+        for mode in ("agentx", "native"):
+            env = mode_env(dict(cfg, ergo_mode=mode), mode, "192.0.2.1")
+            for name, value in (
+                ("SGLANG_OPT_ERGO_MEGA_MOE_ROUTE_SIDE_STREAM", "1"),
+                ("SGLANG_OPT_ERGO_SP_PREFILL_BM128_ROWS", "112,128,160,192,224"),
+                ("SGLANG_OPT_ERGO_VERIFY_SEQ_PARALLEL_MIN_ROWS", "136"),
+                ("SGLANG_OPT_ERGO_VERIFY_RS_NORM", "1"),
+                ("SGLANG_OPT_ERGO_VERIFY_MOE_RS_NORM", "1"),
+                ("SGLANG_OPT_ERGO_VERIFY_RS_GATHER", "1"),
+            ):
+                self.assertEqual(env[name], value)
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)
