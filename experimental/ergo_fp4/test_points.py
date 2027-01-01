@@ -500,6 +500,44 @@ class RecipeTest(unittest.TestCase):
             ):
                 self.assertEqual(env[name], value)
 
+    def test_f8_c80_paced_point(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c80fgpcolo"
+        cfg = resolve(IX, key, points[key], "0" * 40)
+        # Match the staged C80 paced AgentX and native pair (claude-23 g24/g25).
+        self.assertEqual(
+            cfg["client_env"]["RECIPE_FINGERPRINT"],
+            "226afe7f9189df44afffca3740b284e2e8d4cc4c0f1e5465c7d84a261fa56976",
+        )
+        self.assertEqual((cfg["nodes"], cfg["physical_gpus"]), (2, 8))
+        self.assertFalse(cfg["dedicated_client"])
+        self.assertEqual(cfg["client_env"]["CONC"], "80")
+        args = cfg["official"]["roles"]["agg"]["args"]
+        self.assertEqual(args["schedule-policy"], "shortest-prefill-first")
+        self.assertEqual(args["prefill-decode-interval"], 12)
+        self.assertEqual(args["shortest-prefill-aging-factor"], 0.02)
+        self.assertEqual(args["max-running-requests"], 80)
+        self.assertEqual(
+            args["cuda-graph-bs-decode"],
+            list(range(1, 41)) + list(range(42, 65, 2)) + [68, 72, 76, 78, 80],
+        )
+        for mode in ("agentx", "native"):
+            env = mode_env(dict(cfg, ergo_mode=mode), mode, "192.0.2.1")
+            self.assertEqual(env["SGLANG_HICACHE_SWA_HOST_RATIO"], "0.24")
+            self.assertEqual(env["SGLANG_OPT_ERGO_VERIFY_RS_GATHER"], "1")
+        # The aging factor needs shortest-prefill-first and a bounded positive value.
+        for change in (
+            {"schedule-policy": "fcfs"},
+            {"shortest-prefill-aging-factor": 0},
+            {"shortest-prefill-aging-factor": 1.5},
+            {"shortest-prefill-aging-factor": True},
+            {"shortest-prefill-aging-factor": "0.02"},
+        ):
+            bad = copy.deepcopy(points[key])
+            bad["args"].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "aging"):
+                resolve(IX, key, bad, "0" * 40)
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)

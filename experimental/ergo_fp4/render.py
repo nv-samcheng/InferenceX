@@ -31,6 +31,7 @@ ARGS = {
     "prefill-decode-interval",
     "prefill-decode-interval-min-bs",
     "schedule-policy",
+    "shortest-prefill-aging-factor",
     "speculative-dspark-block-size",
 }
 PE8 = {
@@ -116,6 +117,15 @@ def check(condition: bool, msg: str) -> None:
 def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> None:
     """Check the combinations used by the opt-in two-host recipes."""
     args, env = role["args"], role["env"]
+    aging = args.get("shortest-prefill-aging-factor")
+    if aging is not None:
+        # Stock SGLang SPF aging: bounded positive factor, only with shortest-prefill-first.
+        check(
+            args.get("schedule-policy") == "shortest-prefill-first"
+            and type(aging) in (int, float)
+            and 0 < aging <= 1,
+            "shortest-prefill-aging-factor needs shortest-prefill-first and 0 < factor <= 1",
+        )
     buckets = args.get("cuda-graph-bs-prefill")
     sp_min = env.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048")
     if "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch:
