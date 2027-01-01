@@ -4,6 +4,26 @@
 
 | Point | Clients | Layout | Serving GPUs | Allocated GPUs | Golden AL |
 | --- | ---: | --- | ---: | ---: | ---: |
+| `fleetc14pausepool` | 14 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc15pausepool` | 15 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc16slackpool` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc17slackpool` | 17 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc42midtail` | 42 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
+| `fleetc44midtail` | 44 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
+| `fleetc76widepd` | 76 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
+| `fleetc68widepd` | 68 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
+| `fleetc47midtail` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc102pdpause` | 102 | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 4.07 |
+| `fleetc170widepdpause` | 170 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
+| `fleetc160widepd` | 160 | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 4.07 |
+| `fleetc190widepd` | 190 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
+| `fleetc182widepd` | 182 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.28 |
+| `fleetc196pd` | 196 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc190pd` | 190 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc208pdwindow` | 208 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc16poolctl` | 16 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc42poolctl` | 42 | 3x agg TP8 EP8 | 24 | 28 | 4.07 |
+| `fleetc47poolctl` | 47 | 2x agg TP8 EP8 | 16 | 20 | 4.07 |
 <!-- points -->
 
 ## Recipe format
@@ -39,7 +59,7 @@ The digests of Python router code are part of the recipe fingerprint. Routers re
 
 ## Shared KV store
 
-`kvstore: {gib_per_rank: N}` starts a Mooncake master on the first serving host and DRAM segments on every serving host. `gib_per_rank` may map each role to its own size. `clients` lists the roles that use the store, `segments` sets the number of provider processes per host, and `deferred: true` mounts segments after the local worker is ready. Other keys are `devices`, `protocol`, `master_args`, `provider_env` and `in_process`. The role's own settings connect SGLang to `{KV_MASTER}`. The reported DRAM offload size includes these segments and every HiCache pool.
+`kvstore: {gib_per_rank: N}` starts a Mooncake master on the first serving host and DRAM segments on every serving host. `gib_per_rank` may map each role to its own size. `clients` lists the roles that use the store, `segments` sets the number of provider processes per host, and `deferred: true` mounts segments after the local worker is ready. Other keys are `devices`, `protocol`, `master_args`, `provider_env` and `in_process`. The role's own settings connect SGLang to `{KV_MASTER}`. The reported DRAM offload size includes these segments and every HiCache pool. For a prefill role that borrows host memory from decode hosts, it also counts the draft KV held beside `--hicache-size`.
 
 ## Placement and accounting
 

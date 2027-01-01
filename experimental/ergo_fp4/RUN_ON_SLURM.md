@@ -36,7 +36,10 @@ squashfs checksum. Submit from a clean shell and keep a private record of any si
 NCCL and SGLang overrides, including inherited settings. Exclude credentials and access tokens.
 Compare these settings across jobs before attributing a difference to a source change.
 The placement checks below assume OCI-JHB host naming, a single NVL72 block and a
-four-hour batch allocation under normal QoS.
+batch allocation of 1.5 to 4 hours under normal QoS, or up to 2 hours under short QoS.
+Choose a limit that covers startup, warmup and the full run. A job that reaches its limit fails.
+Set `QOS=short` and `TIME_LIMIT=02:00:00` for a short allocation. `EXCLUDE` optionally lists hosts
+to avoid. These settings affect placement only.
 
 ## Seal the two releases
 
@@ -123,10 +126,11 @@ release="$R/scripts/$GEN/$POINT"
 N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"])' \
     "$release/reference/$POINT.json")
 [[ $N =~ ^[1-9][0-9]?$ ]] && (( N <= 18 ))
-sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos=normal \
+sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos="${QOS:-normal}" \
     --job-name="$JOB_PREFIX-$POINT-$GEN" --nodes="$N" --segment="$N" \
-    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time=04:00:00 --no-requeue \
+    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time="${TIME_LIMIT:-04:00:00}" --no-requeue \
     --signal=B:TERM@120 --chdir="$R" --output="$R/logs/$POINT-$GEN-%j.log" \
+    ${EXCLUDE:+--exclude="$EXCLUDE"} \
     --wrap="exec bash $release/batch.sh $POINT $GEN $PIN"
 ```
 
@@ -225,7 +229,7 @@ export SERVERS ERGO_MODE ERGO_BUILD PORT
 [[ $SLURM_JOB_NUM_NODES == "$N" && $SLURM_JOB_END_TIME =~ ^[0-9]+$ ]]
 case "$ERGO_MODE" in
     agentx) client_script="$RELEASE/client.sh"; required_seconds=3900;;
-    native) client_script="$RELEASE/quality/client_quality.sh"; required_seconds=9500;;
+    native) client_script="$RELEASE/quality/client_quality.sh"; required_seconds=3000;;
     *) exit 2;;
 esac
 [[ -f $client_script && -f $RELEASE/server.sh && -f $RELEASE/stage.sh ]]
@@ -257,9 +261,12 @@ require(cfg["key"]==os.environ["POINT"] and cfg["nodes"]==n and cfg["physical_gp
         cfg["dedicated_client"]==(n>k), "shape")
 j = kv((p/"scontrol.txt").read_text())
 for field, value in dict(JobId=os.environ["J"], JobName=os.environ["SLURM_JOB_NAME"], JobState="RUNNING",
-                         Account=os.environ["EXPECTED_ACCOUNT"], Partition="batch", QOS="normal",
-                         NumNodes=str(n), TimeLimit="04:00:00").items():
+                         Account=os.environ["EXPECTED_ACCOUNT"], Partition="batch",
+                         NumNodes=str(n)).items():
     require(j.get(field)==value, (field,j.get(field),value))
+require(j["QOS"] in ("normal","short"), ("QOS",j["QOS"]))
+limit=re.fullmatch(r"0?([1-4]):([0-5][0-9]):([0-5][0-9])", j["TimeLimit"])
+require(limit and 5400 <= sum(int(x)*m for x,m in zip(limit.groups(),(3600,60,1))) <= 14400, ("TimeLimit",j["TimeLimit"]))
 require(j["UserId"].split("(")[0]==os.environ["EXPECTED_USER"], "ownership")
 lease = os.environ["LEASE_PREFIX"]
 if lease != "none":
@@ -335,7 +342,7 @@ cleanup() {
     stop_local_step "$client_pid" 0
     stop_local_step "$image_pid" 0
     if [[ -n $controller ]]; then
-        stop_local_step "$controller" 85
+        stop_local_step "$controller" 110
         ctrl=$?
         echo "$ctrl" >"$RUN/controller.status"
         if [[ $code == 0 && $ctrl != 0 ]]; then code=91; fi
@@ -396,6 +403,10 @@ while [[ ! -e $RUN/server.ready ]]; do
 done
 event server_ready
 server_alive || exit 23
+if [[ $ERGO_MODE == agentx && $POINT =~ ^(tp[48]|fleet)c([0-9]+) ]]; then
+    # Warmup grows with the client count.
+    required_seconds=$(( required_seconds + 5 * BASH_REMATCH[2] ))
+fi
 if (( SLURM_JOB_END_TIME-$(date +%s) < required_seconds )); then event insufficient_time; exit 24; fi
 record_cmd "${client[@]}" bash "$client_script" run
 event client_start

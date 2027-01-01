@@ -458,10 +458,10 @@ def gpu_check() -> None:
     )
 
 
-def get(head: str, port: int, path: str) -> bytes | None:
+def get(head: str, port: int, path: str, timeout: float = 5) -> bytes | None:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(f"http://{head}:{port}/{path}", timeout=5) as response:
+        with opener.open(f"http://{head}:{port}/{path}", timeout=timeout) as response:
             if response.status == 200:
                 payload: bytes = response.read()
                 return payload
@@ -472,7 +472,8 @@ def get(head: str, port: int, path: str) -> bytes | None:
 
 def capture(run: Path, spec: Json, head: str, port: int, stage: str) -> bool:
     # Save only aggregate metrics and allowlisted engine settings.
-    metrics = get(head, port, "metrics")
+    # Qualification reads the final counters, so allow a busy engine more time.
+    metrics = get(head, port, "metrics", 20 if stage == "after" else 5)
     if metrics is not None:
         publish(run / f"metrics.{stage}.prom", metrics)
     allowed = {flag[2:].replace("-", "_") for flag in spec["argv"] if flag.startswith("--")}
@@ -635,7 +636,7 @@ def supervise(
     if rank == 0:
         result["post_metrics"] = capture(run, spec, head, port, "after")
         publish(run / "server.snapshots.done", {"post_metrics": result["post_metrics"]})
-    limit = time.monotonic() + 35
+    limit = time.monotonic() + 45
     while not (
         (run / "server.snapshots.done").exists()
         and all((run / f"server-rank{i}.alive.json").is_file() for i in range(count))
@@ -657,7 +658,8 @@ def terminate_group(proc: subprocess.Popen[bytes]) -> int:
                 time.sleep(0.25)
         except ProcessLookupError:
             break
-    return proc.wait(timeout=3)
+    # Releasing hundreds of GiB of pinned host memory can delay exit.
+    return proc.wait(timeout=30)
 
 
 def serve(opt: argparse.Namespace) -> None:

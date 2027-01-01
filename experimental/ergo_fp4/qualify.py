@@ -158,14 +158,19 @@ def missing_markers(run: Path, cfg: Json, layout: Json) -> list[str]:
     roles = cfg["official"]["roles"]
     if "ergo_fleet" in cfg["official"]:
         lead = "decode0" if "decode" in roles else "agg0"
-        logs = [
-            (
-                w["name"],
-                w["role"],
-                "server.log" if w["name"] == lead else f"server-rank{w['first']}.log",
-            )
-            for w in layout["workers"]
-        ]
+        logs = []
+        for w in layout["workers"]:
+            # Each attention-DP group logs on its own first host.
+            groups = roles[w["role"]].get("args", {}).get("attn-dp-size", 1)
+            for i in range(groups):
+                rank = w["first"] + i * (len(w["nodes"]) // groups)
+                logs.append(
+                    (
+                        w["name"] + (f"/dp{i}" if groups > 1 else ""),
+                        w["role"],
+                        "server.log" if w["name"] == lead and not i else f"server-rank{rank}.log",
+                    )
+                )
     else:
         logs = [("agg", "agg", "server.log")]
     missing = []
@@ -320,6 +325,14 @@ def timed(run: Path) -> Json:
         fleet["replica_selections"] = max(rounds, default=0)
         if len(rounds) < 2:
             review.append("expert replicas were not refreshed after the first selection")
+    for name, role in cfg["official"]["roles"].items():
+        if role["env"].get("SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL", "0") != "0":
+            placed = run / ("server-rank0.log" if name == "prefill" else "server.log")
+            text = placed.read_text(errors="replace")
+            rounds = {int(n) for n in re.findall(r"Ergo expert balance round (\d+)", text)}
+            fleet["placement_rounds"] = max(rounds, default=0)
+            if len(rounds) < 2:
+                review.append("expert placement was not refreshed after the first round")
     if "ergo_fleet" in cfg["official"]:
         fleet.pop("layout")
         fleet.update(layout=cfg["layout_label"], worker_requests=fleet_traffic(run, layout))

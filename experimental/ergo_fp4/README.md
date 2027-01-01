@@ -116,6 +116,25 @@ For C64, use `tp4c64baseline` for the upstream configuration and `tp8c64widebase
 | `tp8c17xorsplit` | 17 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c20xorsplit` | 20 | 8 | 8 | 16 | 7 | 4.07 |
 | `tp8c36peerspg` | 36 | 8 | 12 | 36 | 7 | 4.07 |
+| `tp8c8lowc` | 8 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c15lowc` | 15 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c25gatepause` | 25 | 8 | 8 | 20 | 7 | 4.07 |
+| `tp8c26gatepause` | 26 | 8 | 8 | 20 | 7 | 4.07 |
+| `tp8c26gatepausex` | 26 | 8 | 8 | 24 | 7 | 4.07 |
+| `tp8c51hybrid` | 51 | 8 | 12 | 51 | 7 | 4.07 |
+| `tp8c94stackd` | 94 | 8 | 12 | 64 | 8 | 4.28 |
+| `tp8c94stackdten` | 94 | 8 | 12 | 64 | 8 | 4.28 |
+| `tp8c94stackdthirteen` | 94 | 8 | 12 | 64 | 8 | 4.28 |
+| `tp8c94stackbpf` | 94 | 8 | 12 | 64 | 7 | 4.07 |
+| `tp8c27sparse` | 27 | 8 | 8 | 20 | 7 | 4.07 |
+| `tp8c49hybrid` | 49 | 8 | 12 | 49 | 7 | 4.07 |
+| `tp8c8lowcctl` | 8 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c15lowcctl` | 15 | 8 | 8 | 8 | 7 | 4.07 |
+| `tp8c25ctl` | 25 | 8 | 8 | 7 | 7 | 4.07 |
+| `tp8c51hybridctl` | 51 | 8 | 12 | 51 | 7 | 4.07 |
+| `tp8c24sparse` | 24 | 8 | 8 | 7 | 7 | 4.07 |
+| `tp8c24sparseoff` | 24 | 8 | 8 | 7 | 7 | 4.07 |
+| `tp8c7lowc` | 7 | 8 | 8 | 8 | 7 | 4.07 |
 
 ## Controlled comparisons
 
@@ -204,6 +223,46 @@ At C4 verify that the 16-row tile is reached during decoding and that other size
 | `tp8c36peerspg` | `tp8c32peerspg` | Admit 36 requests. |
 
 The `split-hints-e320` overlay changes warpgroup register budgets and two TMA cache hints for the 16-row MegaMoE kernel used with replica slots. Replica slots start empty and fill from live routing counts. Check that `server.log` records repeated `dynamic replica selection` rounds.
+
+### Opt-in runtime features
+
+The pinned runtime adds the following features. Each stays off unless a recipe sets its control. [reviewed.yaml](reviewed.yaml) lists the admitted values and the log message that shows a feature took effect. `qualify.py` flags a timed run that lacks an expected message. `check_combinations` in [render.py](render.py) refuses combinations that were not reviewed together. A recipe may move the sequence-parallel and peer exchange thresholds when [reviewed.yaml](reviewed.yaml) admits the new values and the capture grid keeps a bucket just below each threshold.
+
+| Feature | Control | Log message |
+| --- | --- | --- |
+| Ergo: TP-sharded routed experts for small decode steps | `SGLANG_OPT_ERGO_TP_EXPERTS` | `Ergo TP experts enabled` |
+| Ergo: fused attention chain for small verify steps | `SGLANG_OPT_ERGO_ATTN_CHAIN` | `Ergo attention chain on` |
+| Ergo: per-row schedule for TP-sharded experts | `SGLANG_OPT_ERGO_TP_EXPERTS_SCHED` | `Ergo TP experts schedule enabled` |
+| Ergo: low-batch non-MoE decode fusions | `SGLANG_OPT_DSPARK_FUSED_MARKOV_STEP`, `SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO`, `SGLANG_OPT_ERGO_LM_HEAD_WARP_SPLITK`, `SGLANG_OPT_ERGO_SIDE_GLUE` | `Ergo LM head on warp split-K` |
+| Ergo: request-owned DSpark verify tail | `SGLANG_OPT_ERGO_OWNER_TAIL` | `Ergo owner tail bound` |
+| Ergo: row-sharded target verify for large decode steps | `SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS` | `Ergo SP verify on` |
+| Scheduler: budgeted pausing of decoding requests and tail-budget admission gate | `SGLANG_OPT_ERGO_DECODE_PAUSE`, `SGLANG_OPT_ERGO_DECODE_PAUSE_DP`, `SGLANG_OPT_TAIL_BUDGET_GATE` | `Ergo decode pause enabled`; `Tail-budget gate enabled`; `Ergo decode pause runs per attention-DP group` |
+| Scheduler: dual tail-budget policy for low concurrency | `SGLANG_OPT_ERGO_DECODE_PAUSE=lowc` |  |
+| Ergo: parallel prompt encoding | `SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS` |  |
+| Ergo: FA4 context attention on SM103 | `SGLANG_OPT_ERGO_CTX_FA4` | `SM103 BF16 causal context using FA4` |
+| Scheduler: exact load-back span for prefill ranking | `SGLANG_OPT_EXACT_LOAD_BACK_SPAN` |  |
+| Cache: guard prompt-only retention after retraction and trim finished prefill windows | `--strip-thinking-cache`, `SGLANG_OPT_TRIM_FINISHED_PREFILL_SWA` |  |
+| Cache: Ergo support in the direct Mooncake linker | `--enable-unified-cache-external-linker` |  |
+| Scheduler: time-budgeted prefill chunking | `SGLANG_OPT_PREFILL_TIME_BUDGET` | `Prefill time budget enabled` |
+| Disaggregation: shorter prefill loop for KV handoff | `SGLANG_OPT_TRTLLM_MHA_CTX_HOST_OFFSETS`, `SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND`, `SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS` | `PD prefill fenced last send on`; `PD prefill late intake on` |
+| HiCache: extend the prefill host pool with decode host memory | `SGLANG_OPT_HICACHE_FABRIC_LENDERS`, `SGLANG_OPT_HICACHE_FABRIC_LEND_GB` | `HiCache fabric mapping`; `lending up to` |
+| Ergo: wider attention all-reduce fusion | `SGLANG_OPT_ERGO_TP8_ATTN_AR_ROWS` |  |
+| Ergo: MegaMoE across attention-DP groups | `SGLANG_OPT_ERGO_MEGA_MOE_DP`, `SGLANG_OPT_ERGO_DP_FAST_PATHS` |  |
+| Ergo: request-owned verify tail inside attention-DP groups | `SGLANG_OPT_ERGO_DP_FAST_PATHS` |  |
+| Ergo: row-sharded verify inside attention-DP groups | `SGLANG_OPT_ERGO_MEGA_MOE_DP` | `Ergo SP verify under attention DP: capturing` |
+| Scheduler: token-weighted balancing across attention-DP groups | `SGLANG_DP_BALANCE_REQUEST_TOKENS` |  |
+| Ergo: online expert placement learned from served traffic | `SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL` | `Ergo expert balance on` |
+| Ergo: allow prefill-learned placement beside TP-sharded experts | `SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL` |  |
+| Ergo: any decode graph bucket under attention DP | `SGLANG_OPT_ERGO_DP_ANY_BUCKET` |  |
+| Scheduler: newest-first decode pausing | `SGLANG_OPT_ERGO_DECODE_PAUSE=newestfirst` |  |
+| Scheduler: slack-aware decode pairing | `SGLANG_OPT_ERGO_DECODE_PAUSE=slackpair` |  |
+| Ergo: per-token savings in sequence-parallel prefill | `SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS`, `SGLANG_OPT_ERGO_PREFILL_PEER_EMBED`, `SGLANG_OPT_ERGO_PREFILL_STRICT_NORMS`, `SGLANG_OPT_ERGO_PREFILL_LAST_ROWS`, `SGLANG_OPT_ERGO_CTX_FA4_WIDE`, `SGLANG_ERGO_SP_PEER_DIRECT_BF16` | `Ergo prefill savings` |
+| Cache: checkpoint-aware KV retention | `SGLANG_OPT_KV_RETAIN_KEEP_BACK`, `SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO` | `kv_retention enabled` |
+| Ergo: fused prefill and verify passes | `SGLANG_OPT_ERGO_FUSED_VERIFY` | `Fused prefill + verify on` |
+| Ergo: hybrid expert- and tensor-parallel experts for small DP decode steps | `SGLANG_OPT_ERGO_WIDE_TP_EXPERTS` | `Ergo wide TP experts enabled` |
+| Ergo: exact sparse FC2 for TP-sharded experts | `SGLANG_OPT_ERGO_SPARSE_W2` | `Ergo sparse W2 enabled` |
+
+The `grid-combine-local` DeepGEMM overlay adjusts register budgets, one TMA cache hint and a combine barrier for rank-local MegaMoE launches. The `wide-ep-group` overlay applies the same tuning above eight expert-parallel ranks and confines each broadcast output row to the eight ranks of the sender's attention group. Scheduling features that spend a tail budget hold or pause a bounded share of requests. `qualify.py` reports P95 and P99 latencies, the longest TTFT and P90 E2E-normalized interactivity for every run.
 
 ### One-client alternative
 

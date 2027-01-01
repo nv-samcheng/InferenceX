@@ -35,5 +35,17 @@
         "installed": "841db1225ea792fa092103ecf19200d78f78887abc2bb1293414f76c5536af6f"
       }
     }
+  },
+  "wide-ep-group": {
+    "requires": {
+      "SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M": "2",
+      "SGLANG_OPT_ERGO_MEGA_MOE_DP": "broadcast"
+    },
+    "files": {
+      "include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh": {
+        "original": "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e",
+        "installed": "8e289962eb1a0bebaabfad19eeb06b0c74fed9829571f269a7689edb58005830"
+      }
+    }
   }
 }

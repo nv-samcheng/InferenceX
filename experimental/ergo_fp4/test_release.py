@@ -167,6 +167,45 @@ class ReviewedTest(Scratch):
             with self.table(f"superseded: {bad}\n"), self.assertRaises(ValueError):
                 render.reviewed()
 
+    def test_moved_prefill_thresholds(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        patch = copy.deepcopy(points["tp8c32peerspg"])
+        sp = "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS"
+        peer = "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS"
+        patch["env"].update({sp: "385", peer: "1025"})
+        table = f'env: {{{sp}: ["385"], {peer}: ["4096", "1025", "1001"]}}\n'
+        with self.table(table):
+            render.resolve(IX, "tp8c40x", patch, REV)
+            patch["env"][peer] = "1001"
+            with self.assertRaisesRegex(ValueError, "peer exchange"):
+                render.resolve(IX, "tp8c40x", patch, REV)
+            patch["env"][peer] = "1025"
+            patch["args"]["cuda-graph-bs-prefill"].remove(384)
+            with self.assertRaisesRegex(ValueError, "SP threshold"):
+                render.resolve(IX, "tp8c40x", patch, REV)
+
+    def test_combinations(self) -> None:
+        args = {
+            "tensor-parallel-size": 8,
+            "expert-parallel-size": 8,
+            "disable-attn-tp-gather": True,
+        }
+        tpx = {"SGLANG_OPT_ERGO_TP_EXPERTS": "1", "SGLANG_OPT_ERGO_TP_EXPERTS_MAX_ROWS": "128"}
+        spv = "SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS"
+        render.check_combinations({"args": args, "env": {**tpx, spv: "129"}})
+        for env in (
+            {**tpx, spv: "128"},
+            {"SGLANG_OPT_ERGO_OWNER_TAIL": "1", "SGLANG_OPT_DSPARK_FUSED_MARKOV_STEP": "1"},
+            {"SGLANG_OPT_ERGO_FUSED_VERIFY": "1", "SGLANG_OPT_ERGO_EP8_REPLICAS": "8"},
+        ):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                render.check_combinations({"args": args, "env": env})
+        wide = {"tensor-parallel-size": 16, "expert-parallel-size": 16, "attn-dp-size": 2}
+        render.check_combinations({"args": wide, "env": {}}, "wide-ep-group")
+        wide["attn-dp-size"] = 4
+        with self.assertRaisesRegex(ValueError, "wide-ep-group"):
+            render.check_combinations({"args": wide, "env": {}}, "wide-ep-group")
+
     def test_committed_table(self) -> None:
         render.reviewed()
 
@@ -241,6 +280,14 @@ class QualifyTest(Scratch):
             self.assertEqual(qualify.missing_markers(self.dir, cfg, {}), ["agg: engaged"])
             (self.dir / "server.log").write_text("now engaged\n")
             self.assertEqual(qualify.missing_markers(self.dir, cfg, {}), [])
+            role = {"env": {"SGLANG_X": "1"}, "args": {"attn-dp-size": 2}}
+            cfg = {"official": {"roles": {"decode": role}, "ergo_fleet": {}}}
+            worker = {"name": "decode0", "role": "decode", "first": 2, "nodes": list("abcd")}
+            (self.dir / "server-rank4.log").write_text("nothing\n")
+            layout = {"workers": [worker]}
+            self.assertEqual(
+                qualify.missing_markers(self.dir, cfg, layout), ["decode0/dp1: engaged"]
+            )
 
     def test_reproduction(self) -> None:
         def trial(job: str, output: int) -> dict:

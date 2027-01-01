@@ -7,6 +7,7 @@ master, and publishes readiness for the whole fleet.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import ipaddress
@@ -691,8 +692,9 @@ def serve(opt: argparse.Namespace) -> None:
             try:
                 helper.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                os.killpg(helper.pid, signal.SIGKILL)
-                helper.wait(timeout=3)
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(helper.pid, signal.SIGKILL)
+                helper.wait(timeout=15)
         result["signals"] = signals
         publish(run / f"{prefix}.exit.json", result)
 

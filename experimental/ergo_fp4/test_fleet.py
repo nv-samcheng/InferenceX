@@ -164,6 +164,8 @@ class RenderTest(unittest.TestCase):
             layout = fleet_server.place(cfg, hosts, ips)
             env = fleet_server.launch(cfg, "s", layout, 2, "/m", "/d", "agentx")["env"]
             self.assertEqual(env[key + "LENDERS"], "10.0.0.7,10.0.0.8")
+            role = cfg["official"]["roles"]["prefill"]
+            self.assertGreater(fleet_render.host_pool_gb(role), role["args"]["hicache-size"])
             patch["roles"]["decode"]["env"][key + "LEND_GB"] = "300"
             with self.assertRaisesRegex(ValueError, "borrows"):
                 resolve(patch)

@@ -19,18 +19,51 @@ The `levels` table reports **independent coverage out of six**. Multiple success
 
 One GB300 run must meet all four conditions of an MI355X row. The run may use a different client concurrency and a different parallelism configuration. No metric is transferred between runs. The per-GPU denominator must include all GPUs serving the run, including any dedicated draft, prefill or decode GPUs. The script checks reported role counts and the independently rounded total and per-GPU fields. The AgentX scorer in this checkout divides both rates by the sum of prefill and decode GPUs. The public dashboard divides the output rate of disaggregated rows by decode GPUs only, so a score carrying that convention is rejected. Confirm the reported counts against the deployment separately.
 
-## First deployment and replication
+## Selected deployments
 
-These are the primary experiments selected before the first deployment. All six use TP8, EP8, PP1 and eight serving GPUs. An entry in this table makes no performance claim.
+These experiments were catalogued before the first deployment of this revision. A target may list several candidates, and only some of them need to be deployed. Points whose names end in `ctl` turn off a tail-budget scheduling policy for a controlled comparison. An entry in this table makes no performance claim.
 
-| MI355X target | Clients | Primary point | Alternate | DSpark block | Golden AL | Reserved GPUs |
-| ---: | ---: | --- | --- | ---: | ---: | ---: |
-| 1 | 1 | `tp8c1pecoal` | `tp8c1pepre` | 7 | 4.07 | 8 |
-| 4 | 4 | `tp8c4pehosttallsix` | | 6 | 3.96 | 8 |
-| 8 | 10 | `tp8c10xorsplit` | `tp8c9xorsplit` | 7 | 4.07 | 8 |
-| 16 | 20 | `tp8c20xorsplit` | `tp8c17xorsplit` | 7 | 4.07 | 8 |
-| 32 | 36 | `tp8c36peerspg` | `tp8c32peerspg` | 7 | 4.07 | 12 |
-| 64 | 64 | `tp8c64spgrep` | | 7 | 4.07 | 12 |
+| MI355X target | Clients | Point | Layout | Serving GPUs | Reserved GPUs | DSpark block | Golden AL |
+| ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | 14 | `fleetc14pausepool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 1 | 15 | `fleetc15pausepool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 4 | 7 | `tp8c7lowc` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 4 | 8 | `tp8c8lowc` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 4 | 8 | `tp8c8lowcctl` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 4 | 16 | `fleetc16poolctl` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 4 | 16 | `fleetc16slackpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 4 | 17 | `fleetc17slackpool` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 8 | 15 | `tp8c15lowc` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 8 | 15 | `tp8c15lowcctl` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 8 | 42 | `fleetc42midtail` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
+| 8 | 42 | `fleetc42poolctl` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
+| 8 | 44 | `fleetc44midtail` | 3x agg TP8 EP8 | 24 | 28 | 7 | 4.07 |
+| 8 | 68 | `fleetc68widepd` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
+| 8 | 76 | `fleetc76widepd` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
+| 16 | 24 | `tp8c24sparse` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 24 | `tp8c24sparseoff` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 25 | `tp8c25ctl` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 25 | `tp8c25gatepause` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 26 | `tp8c26gatepause` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 26 | `tp8c26gatepausex` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 27 | `tp8c27sparse` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
+| 16 | 47 | `fleetc47midtail` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 16 | 47 | `fleetc47poolctl` | 2x agg TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 16 | 102 | `fleetc102pdpause` | 1x prefill TP8 EP8 + 3x decode TP8 EP8 | 32 | 36 | 7 | 4.07 |
+| 16 | 160 | `fleetc160widepd` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
+| 16 | 170 | `fleetc170widepdpause` | 1x prefill TP8 EP8 + 1x decode TP32 DP4 EP32 | 40 | 44 | 7 | 4.07 |
+| 32 | 49 | `tp8c49hybrid` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 32 | 51 | `tp8c51hybrid` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 32 | 51 | `tp8c51hybridctl` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 32 | 182 | `fleetc182widepd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 8 | 4.28 |
+| 32 | 190 | `fleetc190widepd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 8 | 4.28 |
+| 64 | 94 | `tp8c94stackbpf` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
+| 64 | 94 | `tp8c94stackd` | TP8 EP8 | 8 | 12 | 8 | 4.28 |
+| 64 | 94 | `tp8c94stackdten` | TP8 EP8 | 8 | 12 | 8 | 4.28 |
+| 64 | 94 | `tp8c94stackdthirteen` | TP8 EP8 | 8 | 12 | 8 | 4.28 |
+| 64 | 190 | `fleetc190pd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 64 | 196 | `fleetc196pd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 64 | 208 | `fleetc208pdwindow` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
 
 Preserve all trials, including failed ones. Identify any alternate selected after observing results. Lock one full recipe fingerprint and the three source revisions for each selected point, then repeat the [clean build](SOURCE_BUILD.md), timed deployment and native validation from a new directory. Retain both trial records and count only levels reached on both runs for the same MI355X target.
 

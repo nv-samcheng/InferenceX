@@ -294,6 +294,19 @@ def check_borrowing(roles: dict[str, Json], counts: dict[str, int]) -> None:
             check(role["args"].get("enable-hierarchical-cache"), "borrowing needs HiCache")
 
 
+def host_pool_gb(role: Json) -> float:
+    """Declared host cache per rank. `--hicache-size` sizes only the target pools, so a
+    borrowing role, whose draft pool is large, also declares the draft KV beside them."""
+    size, env = role["args"]["hicache-size"], role["env"]
+    if "SGLANG_OPT_HICACHE_FABRIC_LENDERS" not in env:
+        return size
+    ratio = env.get("SGLANG_HICACHE_SWA_HOST_RATIO")
+    check(ratio is not None, "borrowing needs SGLANG_HICACHE_SWA_HOST_RATIO")
+    window = float(env.get("SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO", 0)) or 1.0
+    # Bytes per token and KV head: 4096 full attention, 24576 sliding window, 2560 draft.
+    return size * (1 + 2560 * min(window, 1.0) / (4096 + 24576 * float(ratio)))
+
+
 def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
     match = POINT.fullmatch(point)
     if match is None:
@@ -314,6 +327,7 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
         check(spec.get("base") in catalog, f"{name}: unknown base recipe")
         bases[name] = render.resolve(ix, spec["base"], catalog[spec["base"]], revision)
         roles[name] = role_spec(name, spec, bases[name])
+        render.check_combinations(roles[name], spec.get("deepgemm"))
         if "deepgemm" in spec:
             overlays[name] = render.deepgemm_overlay(spec["deepgemm"], roles[name]["env"])
     check(
@@ -380,7 +394,7 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
         )
         if a.get("enable-hierarchical-cache"):
             check("hicache-size" in a, f"{name}: state hicache-size explicitly")
-            dram += a["hicache-size"] * tp * count
+            dram += host_pool_gb(roles[name]) * tp * count
         dram += fleet.get("kvstore", {}).get("gib_per_rank", {}).get(name, 0) * tp * count
         dp = f" DP{a['attn-dp-size']}" if a.get("attn-dp-size", 1) > 1 else ""
         label.append(f"{count}x {name} TP{tp}{dp} EP{a['expert-parallel-size']}")

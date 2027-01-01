@@ -182,11 +182,68 @@ def deepgemm_overlay(name: str, env: dict[str, str]) -> dict[str, Any]:
     return {"name": name, "files": entry["files"], "diff": diff}
 
 
+def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None:
+    """Refuse combinations of opt-in runtime features that were not reviewed together."""
+    args, env = role["args"], role["env"]
+
+    def on(key: str) -> bool:
+        return env.get("SGLANG_OPT_" + key, "0") not in ("0", "")
+
+    tp = args["tensor-parallel-size"]
+    width = tp // args.get("attn-dp-size", 1)
+    spv = int(env.get("SGLANG_OPT_ERGO_SP_VERIFY_MIN_TOKENS", "0"))
+    for key, default in (("ERGO_TP_EXPERTS", 128), ("ERGO_WIDE_TP_EXPERTS", 0)):
+        if on(key):
+            check(
+                width == 8 and args.get("disable-attn-tp-gather") is True,
+                f"{key} needs attention TP8 without gather",
+            )
+            rows = int(env.get(f"SGLANG_OPT_{key}_MAX_ROWS", default))
+            check(not spv or 0 < rows < spv, f"{key} and SP verify row ranges overlap")
+    check(
+        not (on("ERGO_OWNER_TAIL") and on("DSPARK_FUSED_MARKOV_STEP")),
+        "the owner tail and the fused Markov step exclude each other",
+    )
+    check(
+        not (on("ERGO_FUSED_VERIFY") and (on("ERGO_PD_OVERLAP") or on("ERGO_EP8_REPLICAS"))),
+        "fused verify excludes overlapped passes and expert replicas",
+    )
+    check(
+        not on("ERGO_EXPERT_BALANCE_PREFILL") or tp == width == args["expert-parallel-size"] == 8,
+        "expert placement was reviewed for TP8 EP8 only",
+    )
+    check(
+        not on("DSPARK_FUSED_MARKOV_STEP") or args.get("max-running-requests", 0) <= 8,
+        "the fused Markov step was reviewed for at most eight running requests",
+    )
+    check(
+        not on("ERGO_SPARSE_W2")
+        or (
+            on("ERGO_TP_EXPERTS")
+            and on("ERGO_TP_EXPERTS_SCHED")
+            and not on("ERGO_PD_OVERLAP")
+            and int(env.get("SGLANG_OPT_ERGO_TP_EXPERTS_MAX_ROWS", "128")) <= 128
+        ),
+        "sparse FC2 needs scheduled TP experts up to 128 rows on a full GPU",
+    )
+    if overlay == "wide-ep-group":
+        check(
+            width == 8 and args["expert-parallel-size"] == tp and tp in (16, 32),
+            "wide-ep-group needs 16 or 32 ranks in attention groups of eight",
+        )
+
+
 def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> None:
     """Check the combinations used by the opt-in two-host recipes."""
     args, env = role["args"], role["env"]
     buckets = args.get("cuda-graph-bs-prefill")
     lifted = superseded(role)
+    # Thresholds other than the defaults must be admitted in reviewed.yaml.
+    admitted = reviewed()["env"]
+    sp_key = "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS"
+    peer_key = "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS"
+    threshold = int(env.get(sp_key, "2048"))
+    peer = int(env.get(peer_key, "4096"))
     if "prefill-graphs" in lifted:
         pass
     elif "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH" in patch:
@@ -197,7 +254,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and args.get("disable-prefill-cuda-graph") is False
             and args.get("cuda-graph-backend-prefill") == "breakable"
             and env.get("SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL") == "1"
-            and env.get("SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS", "2048") == "2048"
+            and (threshold == 2048 or (sp_key in admitted and threshold > 1))
             and "SGLANG_OPT_ERGO_PREFILL_FUSE_FFN_OUT_NORMS" not in env,
             "SP graph requires the TP8 sequence-parallel prefill recipe",
         )
@@ -205,13 +262,13 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             isinstance(buckets, list)
             and all(type(b) is int and b > 0 for b in buckets)
             and buckets == sorted(set(buckets))
-            and 2047 in buckets
-            and 2048 in buckets
+            and threshold - 1 in buckets
+            and (threshold != 2048 or 2048 in buckets)
             and buckets[-1] == args.get("cuda-graph-max-bs-prefill") == 6144,
             "SP graph needs ordered buckets at the SP threshold and through 6144",
         )
-        if "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS" in env:
-            check(4095 in buckets, "SP graph needs a bucket just below peer exchange")
+        if peer_key in env:
+            check(peer - 1 in buckets, "SP graph needs a bucket just below peer exchange")
     else:
         check("cuda-graph-bs-prefill" not in args, "explicit buckets require SP graph")
     extra = patch.keys() & FEATURES.keys()
@@ -228,7 +285,10 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     if not (pe or extra or replicas):
         return
     check(tp == 8 and role["nodes"] == 2, "extensions require TP8")
-    check(all(patch[k] == FEATURES[k] for k in extra), "unexpected feature setting")
+    check(
+        all(patch[k] == FEATURES[k] or (k == peer_key and k in admitted) for k in extra),
+        "unexpected feature setting",
+    )
     if "SGLANG_OPT_ERGO_PE_T16" in extra:
         check(pe, "T16 requires the persistent expert path")
     if "SGLANG_OPT_ERGO_PE8_COALESCED" in extra:
@@ -342,6 +402,7 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     )
     check(all(isinstance(v, str) for v in role["env"].values()), "non-string role environment")
     check_extensions(tp, role, patch.get("env", {}))
+    check_combinations(role, patch.get("deepgemm"))
     if "deepgemm" in patch:
         check(not point.endswith("baseline"), "stock controls use the image DeepGEMM")
         cfg["ergo_deepgemm"] = {"agg": deepgemm_overlay(patch["deepgemm"], role["env"])}
