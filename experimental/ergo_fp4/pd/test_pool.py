@@ -111,6 +111,16 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(cap5, cap6)
         self.assertEqual(cfg["router_argv"], self.config["router_argv"])
 
+    def test_fa4_prefill_point(self) -> None:
+        plain = resolve_point(IX, "a8x3c40capsix", SPECS["a8x3c40capsix"], POINTS, "0" * 40)
+        fa4 = resolve_point(IX, "a8x3c38capsixfa", SPECS["a8x3c38capsixfa"], POINTS, "0" * 40)
+        self.assertEqual(fa4["templates"], {"agg": "tp8c24lowbsixwidefacolo"})
+        recipes = [json.loads(json.dumps(c["official"])) for c in (plain, fa4)]
+        self.assertEqual(recipes[1]["roles"]["agg"]["env"].pop("SGLANG_OPT_ERGO_CTX_FA4"), "8")
+        self.assertEqual(recipes[0], recipes[1])
+        self.assertEqual(fa4["router_argv"], plain["router_argv"])
+        self.assertEqual(fa4["client_env"]["CONC"], "38")
+
     def test_router_argv(self) -> None:
         argv = self.config["router_argv"]
         self.assertEqual(

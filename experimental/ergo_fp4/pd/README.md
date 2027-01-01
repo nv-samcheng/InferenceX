@@ -38,7 +38,8 @@ context again on another worker. The idle timeout outlasts the job. `a8x3c43capf
 workers of `tp8c24lowbsixwidecolo` at a cap of five running requests, with decode graphs up to five,
 for the concurrency-8 row. `a8x3c40capsix` runs the same workers at concurrency 40 with six running
 requests and decode graphs up to six, which trades a little interactivity for a shorter first-token
-tail.
+tail. `a8x3c38capsixfa` runs those workers with FA4 context attention (`SGLANG_OPT_ERGO_CTX_FA4=8`)
+at concurrency 38, to shorten long prefills.
 
 Workers take consecutive host pairs. The router runs on the first worker's head host and the
 client shares the last worker's second host. Throughput per GPU counts every worker GPU. The

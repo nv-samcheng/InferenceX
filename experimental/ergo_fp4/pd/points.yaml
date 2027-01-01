@@ -173,3 +173,13 @@ a8x3c40capsix:
     policy: session_aware
     session-id-header: x-correlation-id
     session-idle-secs: 14400
+a8x3c38capsixfa:
+  agg:
+    template: tp8c24lowbsixwidefacolo
+    args:
+      max-running-requests: 6
+      cuda-graph-max-bs-decode: 6
+  router:
+    policy: session_aware
+    session-id-header: x-correlation-id
+    session-idle-secs: 14400
