@@ -176,6 +176,42 @@ class RecipeTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve(IX, point, option, "0" * 40)
 
+    def test_peer_exchange_threshold(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        key = "tp8c32peerspg"
+        name = "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS"
+        control = resolve(IX, key, points[key], "0" * 40)
+        option = copy.deepcopy(points[key])
+        option["env"][name] = "2048"
+        trial = resolve(IX, key, option, "0" * 40)
+        self.assertEqual(trial["example_argv"], control["example_argv"])
+        self.assertEqual(trial["golden_acceptance_length"], control["golden_acceptance_length"])
+        self.assertNotEqual(
+            trial["client_env"]["RECIPE_FINGERPRINT"], control["client_env"]["RECIPE_FINGERPRINT"]
+        )
+        expected = copy.deepcopy(control["official"])
+        self.assertEqual(expected["roles"]["agg"]["env"][name], "4096")
+        expected["roles"]["agg"]["env"][name] = "2048"
+        self.assertEqual(trial["official"], expected)
+        self.assertEqual(mode_env(trial, "agentx", "192.0.2.1")[name], "2048")
+        native = mode_env(dict(trial, ergo_mode="native"), "native", "192.0.2.1")
+        self.assertEqual(native[name], "2048")
+        option["args"]["cuda-graph-bs-prefill"].remove(2047)
+        with self.assertRaises(ValueError):
+            resolve(IX, key, option, "0" * 40)
+        for point, value in (
+            (key, "513"),
+            (key, "2049"),
+            (key, "0"),
+            (key, None),
+            (key, 2048),
+            ("tp8c32peershort", "2048"),
+        ):
+            invalid = copy.deepcopy(points[point])
+            invalid["env"][name] = value
+            with self.assertRaises(ValueError):
+                resolve(IX, point, invalid, "0" * 40)
+
     def test_colocated_client(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         dedicated = resolve(IX, "tp8c64spgrep", points["tp8c64spgrep"], "0" * 40)

@@ -123,8 +123,14 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and buckets[-1] == args.get("cuda-graph-max-bs-prefill") == 6144,
             "SP graph needs ordered buckets at the SP threshold and through 6144",
         )
-        if "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS" in env:
-            check(4095 in buckets, "SP graph needs a bucket just below peer exchange")
+        # deep_merge deletes nulls. Validate explicitly supplied settings too.
+        key = "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS"
+        if key in env or key in patch:
+            peer = env.get(key)
+            check(
+                peer in ("2048", "4096") and int(peer) >= int(sp_min) and int(peer) - 1 in buckets,
+                "SP graph needs a supported peer exchange threshold and the bucket just below it",
+            )
     else:
         check("cuda-graph-bs-prefill" not in args, "explicit buckets require SP graph")
         check(
@@ -146,7 +152,12 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     if not (pe or extra):
         return
     check(tp == 8 and role["nodes"] == 2, "extensions require TP8")
-    check(all(patch[k] == FEATURES[k] for k in extra), "unexpected feature setting")
+    # The standard peer threshold also works for eager prefill. Only
+    # permit a lower threshold on a validated SP graph with its boundary.
+    fixed = extra.copy()
+    if patch.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1":
+        fixed.discard("SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS")
+    check(all(patch[k] == FEATURES[k] for k in fixed), "unexpected feature setting")
     check(
         ("ERGO_DG_GRID_COMBINE" in extra) == ("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS" in extra),
         "incomplete grid combine options",
