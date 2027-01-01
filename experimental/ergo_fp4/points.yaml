@@ -2426,3 +2426,61 @@ tp8c78fmcolo:
     SGLANG_OPT_ERGO_CTX_FA4: '8'
     SGLANG_OPT_ERGO_SP_FP32_MOE_BLEND: '1'
   client: colocated
+tp8c9vcontrolpre:
+  client: colocated
+  template: tp8c14
+  args:
+    max-running-requests: 9
+    cuda-graph-max-bs-decode: 9
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_PE8_MEGA: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_WINDOWS: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_L2_AHEAD: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_PDL: '1'
+    SGLANG_OPT_ERGO_PE_PUSH_BOUNDARY: '1'
+    SGLANG_OPT_ERGO_PE_RAW_TAIL: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM: '1'
+    SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER: '1'
+tp8c9xsplitpre:
+  client: colocated
+  template: tp8c14
+  args:
+    max-running-requests: 9
+    cuda-graph-max-bs-decode: 9
+    disable-attn-tp-gather: true
+    prefill-decode-interval: 1
+    disable-prefill-cuda-graph: false
+    cuda-graph-backend-prefill: breakable
+    cuda-graph-max-bs-prefill: 2047
+  env:
+    SGLANG_OPT_ERGO_PE8_MEGA: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_WINDOWS: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST: '1'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_L2_AHEAD: '2'
+    SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_PDL: '1'
+    SGLANG_OPT_ERGO_PE_PUSH_BOUNDARY: '1'
+    SGLANG_OPT_ERGO_PE_RAW_TAIL: '1'
+    SGLANG_OPT_ERGO_PE_PRUNE_FC2: '1'
+    SGLANG_OPT_ERGO_ROUTER_SIDE_STREAM: '1'
+    SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER: '1'
+    SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
+    SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+    SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    SGLANG_OPT_ERGO_EP_REPLICAS_MIN_ROWS: '1'
+    SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS: '8'
+    SGLANG_OPT_ERGO_EP8_REPLICAS_XOR: '1'
+    SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES: '2'
+    SGLANG_OPT_ERGO_PE8_COALESCED: '1'
+    SGLANG_OPT_ERGO_PE8_STABLE: '1'
+    ERGO_DG_SPLIT_HINTS: '1'

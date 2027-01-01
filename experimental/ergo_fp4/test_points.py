@@ -362,6 +362,29 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual((cfg["nodes"], cfg["physical_gpus"]), (2, 8))
         self.assertFalse(cfg["dedicated_client"])
 
+    def test_mi8_c9_ep8_points(self) -> None:
+        # codex-06 C9 W3600 pair: 3830942 (EP8 XOR replicas, MI8 L1) and control 3830896.
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        expected = {
+            "tp8c9xsplitpre": "cfe4ad24",
+            "tp8c9vcontrolpre": "3c4de528",
+        }
+        for key, prefix in expected.items():
+            cfg = resolve(IX, key, points[key], "0" * 40)
+            self.assertTrue(cfg["client_env"]["RECIPE_FINGERPRINT"].startswith(prefix), key)
+            self.assertEqual(cfg["client_env"]["CONC"], "9")
+            self.assertEqual((cfg["nodes"], cfg["physical_gpus"]), (2, 8))
+            self.assertFalse(cfg["dedicated_client"])
+        env = resolve(IX, "tp8c9xsplitpre", points["tp8c9xsplitpre"], "0" * 40)["official"]["roles"]["agg"]["env"]
+        for name, value in (
+            ("SGLANG_OPT_ERGO_EP8_REPLICAS", "8"),
+            ("SGLANG_OPT_ERGO_EP8_REPLICAS_XOR", "1"),
+            ("SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES", "2"),
+            ("SGLANG_OPT_ERGO_PE8_COALESCED", "1"),
+            ("SGLANG_OPT_ERGO_PE8_STABLE", "1"),
+        ):
+            self.assertEqual(env[name], value)
+
     def test_key_sets_client_concurrency(self) -> None:
         template = resolve(IX, "tp8c1pepre", {"template": "tp8c14"}, "0" * 40)
         cfg = resolve(IX, "tp8c12", {"template": "tp8c14"}, "0" * 40)

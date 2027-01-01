@@ -72,7 +72,17 @@ FEATURES = {
     "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH": "1",
     "SGLANG_OPT_ERGO_UP_RELU2_TP8_M16": "1",
 }
+EP8_XOR = {
+    "SGLANG_OPT_ERGO_EP8_REPLICAS": "8",
+    "SGLANG_OPT_ERGO_EP_REPLICAS_MIN_ROWS": "1",
+    "SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS": "8",
+    "SGLANG_OPT_ERGO_EP8_REPLICAS_XOR": "1",
+    "SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES": "2",
+}
 ENV = {
+    *EP8_XOR,
+    "ERGO_DG_SPLIT_HINTS",
+    "SGLANG_OPT_ERGO_PE8_STABLE",
     *PE8,
     *FEATURES,
     "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS",
@@ -149,6 +159,42 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     extra = patch.keys() & FEATURES.keys()
     original = {"SGLANG_OPT_ERGO_PE_PRUNE_FC2", "SGLANG_OPT_ERGO_PERSISTENT_EXPERTS_FAST_GROUP"}
     pe = bool(patch.keys() & (PE8.keys() - original))
+    if "SGLANG_OPT_ERGO_PE8_STABLE" in patch:
+        check(
+            pe and patch["SGLANG_OPT_ERGO_PE8_STABLE"] == "1"
+            and patch.get("SGLANG_OPT_ERGO_PE8_COALESCED") == "1",
+            "stable PE8 requires coalesced producers",
+        )
+    if "ERGO_DG_SPLIT_HINTS" in patch:
+        check(
+            patch["ERGO_DG_SPLIT_HINTS"] == "1"
+            and "ERGO_DG_GRID_COMBINE" not in patch
+            and patch.get("SGLANG_OPT_ERGO_EP8_REPLICAS") == "8"
+            and env.get("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M") == "19"
+            and env.get("SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK") == "3840",
+            "split hints require the EP8 replicated MegaMoE recipe",
+        )
+    if EP8_XOR.keys() & patch.keys():
+        check(all(patch.get(k) == v for k, v in EP8_XOR.items()), "incomplete EP8 settings")
+        check(
+            tp == 8 and role["nodes"] == 2
+            and args["moe-a2a-backend"] == "megamoe"
+            and env.get("SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR") == "1"
+            and env.get("SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE") == "1",
+            "EP8 needs TP8 MegaMoE with the token-major fused gate",
+        )
+        # The SP verify side route accepts local shards. Its composition
+        # with replicated XOR dispatch has no GPU parity evidence yet.
+        check(
+            env.get("SGLANG_OPT_ERGO_VERIFY_SEQ_PARALLEL_MIN_ROWS", "0") == "0",
+            "EP8 does not support sequence-parallel verify",
+        )
+        # The inner graph cannot contribute histogram votes to the eager refresh.
+        check(
+            args.get("disable-prefill-cuda-graph")
+            or 0 < args.get("cuda-graph-max-bs-prefill", 0) < 4096,
+            "EP8 voting requires graph buckets below 4096",
+        )
     if not (pe or extra):
         return
     check(tp == 8 and role["nodes"] == 2, "extensions require TP8")

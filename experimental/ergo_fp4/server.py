@@ -24,6 +24,7 @@ Json = dict[str, Any]
 DG_HEADER = Path("include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh")
 DG_STOCK = "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e"
 DG_TUNED = "c4080d7444129a73eeac1107185ac2ec0bcd46d80a1a383c164cf48df3687a8d"
+DG_EP8_TUNED = "910ff484de8db08a79d86ee9c7bfb095dde655919004127fb0dbe5b01dbddf53"
 
 MODEL = "Amazon-FMR/Ergo"
 REVISION = "6c3135eb42c8ef2ae46eb693e1a503f57432ff26"
@@ -137,10 +138,16 @@ def build_proof(run: Path, rank: int, revision: str) -> dict[str, str]:
 
 
 def split_proof(receipt: Json, cfg: Json) -> dict[str, str]:
-    option = cfg["official"]["roles"]["agg"]["env"].get("ERGO_DG_GRID_COMBINE", "0")
-    require(option in ("0", "1"), "invalid grid combine option")
-    if option == "0":
-        require("grid_combine" not in receipt, "unexpected DeepGEMM override")
+    env = cfg["official"]["roles"]["agg"]["env"]
+    grid = env.get("ERGO_DG_GRID_COMBINE", "0")
+    ep8 = env.get("ERGO_DG_SPLIT_HINTS", "0")
+    require(grid in ("0", "1") and ep8 in ("0", "1"), "invalid DeepGEMM option")
+    require(grid != "1" or ep8 != "1", "conflicting DeepGEMM options")
+    name = "split_hints" if ep8 == "1" else "grid_combine"
+    active = {name} if "1" in (grid, ep8) else set()
+    overrides = receipt.keys() & {"grid_combine", "split_hints"}
+    require(overrides <= active, "unexpected DeepGEMM override")
+    if not active:
         return {}
 
     site = Path(receipt["imports"]["sglang"]).parents[1]
@@ -150,11 +157,11 @@ def split_proof(receipt: Json, cfg: Json) -> dict[str, str]:
     cache = str(root / "deep_gemm")
     pythonpath = os.pathsep.join((str(site), str(private)))
     require(
-        receipt.get("grid_combine")
+        receipt.get(name)
         == dict(
             header=str(DG_HEADER),
             original=DG_STOCK,
-            installed=DG_TUNED,
+            installed=DG_EP8_TUNED if ep8 == "1" else DG_TUNED,
             module=str(private / "deep_gemm" / "__init__.py"),
             cache=cache,
             pythonpath=pythonpath,
@@ -163,7 +170,7 @@ def split_proof(receipt: Json, cfg: Json) -> dict[str, str]:
         "private DeepGEMM build mismatch",
     )
     return {
-        "ERGO_DG_GRID_COMBINE": "1",
+        ("ERGO_DG_SPLIT_HINTS" if ep8 == "1" else "ERGO_DG_GRID_COMBINE"): "1",
         "PYTHONPATH": pythonpath,
         "SGLANG_CACHE_DIR": str(root),
         "DG_JIT_CACHE_DIR": cache,
@@ -189,6 +196,8 @@ def attest(spec: Json, pid: int) -> Json:
     env = {}
     builds = {}
     limits = {}
+    env_key = "split_environment" if "split_environment" in spec else "grid_environment"
+    require(not {"grid_environment", "split_environment"} <= spec.keys(), "duplicate environments")
     split_env = {}
     for item in (proc / "environ").read_bytes().split(b"\0"):
         key, _, value = item.partition(b"=")
@@ -197,9 +206,9 @@ def attest(spec: Json, pid: int) -> Json:
             require(name not in limits, "duplicate native limit control")
             limits[name] = value.decode()
         if "build" in spec:
-            if "grid_environment" in spec:
+            if env_key in spec:
                 require(name != "SGLANG_DG_CACHE_DIR", "unexpected DeepGEMM cache override")
-                if name in spec["grid_environment"]:
+                if name in spec[env_key]:
                     split_env[name] = os.fsdecode(value)
             if name in BUILD_KEYS:
                 builds[name] = os.fsdecode(value)
@@ -209,10 +218,10 @@ def attest(spec: Json, pid: int) -> Json:
             env[key.decode()] = value.decode()
     require(builds == spec.get("build", {}), "child import path or source commit mismatch")
     require(env == simulation(spec["env"]), "child simulation configuration mismatch")
-    require(split_env == spec.get("grid_environment", {}), "child DeepGEMM mismatch")
+    require(split_env == spec.get(env_key, {}), "child DeepGEMM mismatch")
     extra = {}
     if split_env:
-        extra["grid_environment"] = split_env
+        extra[env_key] = split_env
     if spec["mode"] == "native":
         require(native_limits(limits) == native_limits(spec["env"]), "native limit controls mismatch")
         extra["native_limits"] = native_limits(limits)
@@ -261,8 +270,11 @@ def verify(run: Path, mode: str) -> Json:
             proof = build_proof(run, rank, cfg["infx_revision"])
             receipt = read(f"build-{rank}.json")
             stream = split_proof(receipt, cfg)
+            env_key = "split_environment" if "ERGO_DG_SPLIT_HINTS" in stream else "grid_environment"
+            other = "grid_environment" if env_key == "split_environment" else "split_environment"
             require(
-                stream == spec.get("grid_environment", {}) == started.get("grid_environment", {}),
+                other not in spec and other not in started
+                and stream == spec.get(env_key, {}) == started.get(env_key, {}),
                 "DeepGEMM launch evidence mismatch",
             )
             if common_source is None:
@@ -713,10 +725,11 @@ def serve(opt: argparse.Namespace) -> None:
             )
             spec["build"] = build_proof(run, rank, cfg["infx_revision"])
             stream = split_proof(receipt, cfg)
+            env_key = "split_environment" if "ERGO_DG_SPLIT_HINTS" in stream else "grid_environment"
             if stream:
                 require("SGLANG_DG_CACHE_DIR" not in env, "unexpected DeepGEMM cache override")
                 require(all(env.get(k) == v for k, v in stream.items()), "DeepGEMM path mismatch")
-                spec["grid_environment"] = stream
+                spec[env_key] = stream
         inherited = sorted(
             k for k in env if k.startswith(("SGLANG_", "NCCL_")) and k not in spec["env"]
         )
