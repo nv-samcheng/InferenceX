@@ -111,3 +111,45 @@ p8x1d8x1c176:
       SGLANG_HICACHE_SWA_HOST_RATIO: null
       SGLANG_OPT_ERGO_SP_PREFILL_GRAPH: null
       SGLANG_ERGO_SP_REPLICATED_SHARED: null
+p8x1d8x1c176pol:
+  prefill:
+    template: tp8c32peerspg
+    args:
+      max-running-requests: 128
+      cuda-graph-max-bs-decode: null
+      disable-decode-cuda-graph: true
+      prefill-decode-interval: null
+      prefill-decode-interval-min-bs: null
+      schedule-policy: shortest-prefill-first
+      shortest-prefill-aging-factor: 0
+      chunked-prefill-size: 8192
+      hicache-size: 120
+      mem-fraction-static: 0.95
+    env:
+      SGLANG_HICACHE_SWA_HOST_RATIO: "0.04"
+      SGLANG_OPT_ERGO_CTX_FA4: "8"
+      SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION: "1"
+  decode:
+    template: tp8c64spgrep
+    args:
+      enable-hierarchical-cache: null
+      hicache-size: null
+      hicache-io-backend: null
+      hicache-mem-layout: null
+      hicache-write-policy: null
+      max-running-requests: 128
+      cuda-graph-max-bs-decode: 128
+      prefill-decode-interval: null
+      prefill-decode-interval-min-bs: null
+      disable-prefill-cuda-graph: true
+      cuda-graph-backend-prefill: null
+      cuda-graph-max-bs-prefill: null
+      cuda-graph-bs-prefill: null
+      disaggregation-decode-enable-radix-cache: true
+      disaggregation-decode-radix-cache-prompt-only: true
+      disaggregation-decode-extra-slots: 32
+      disaggregation-decode-retraction-backup: none
+    env:
+      SGLANG_HICACHE_SWA_HOST_RATIO: null
+      SGLANG_OPT_ERGO_SP_PREFILL_GRAPH: null
+      SGLANG_ERGO_SP_REPLICATED_SHARED: null

@@ -36,6 +36,7 @@ QUALITY_FILES = ("pd_quality.sh", "pd_quality.py", "pd_speed.py")
 PINNED_FLAGS = {
     "SGLANG_OPT_ERGO_CTX_FA4": "the FA4 context attention",
     "SGLANG_OPT_ERGO_PD_PACK": "the Ergo mixed-TP sender",
+    "SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION": "the SWA chunk eviction policy",
 }
 
 

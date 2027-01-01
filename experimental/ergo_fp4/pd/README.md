@@ -7,19 +7,21 @@ precision recipe is unchanged. The InferenceX recipe builder applies the golden 
 DSpark block to both roles. `p8x1d8x1c184` is the 16-GPU point measured for the concurrency-64
 row. `p8x1d8x1c176` keeps that layout and gives the prefill worker FA4 context attention
 (`SGLANG_OPT_ERGO_CTX_FA4=8`), a 120 GB host cache per rank, SWA host ratio 0.04 and static memory
-fraction 0.95. `p4x1d8x1c64` only illustrates a mixed-TP layout: its single TP4 prefill worker
-saturates at concurrency 64, so it is not a release candidate.
+fraction 0.95. `p8x1d8x1c176pol` adds the prefill SWA chunk eviction policy
+(`SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION=1`). `p4x1d8x1c64` only illustrates a mixed-TP layout: its
+single TP4 prefill worker saturates at concurrency 64, so it is not a release candidate.
 
 Prefill hosts come first and decode hosts follow. The CPU client shares the last decode host,
 which runs no head services, or the first prefill host when the decode worker has a single host.
 A point can instead set `client: {dedicated: true}`. On OCI-JHB an idle dedicated client host can
 trigger the idle-GPU reaper when it holds a quarter or more of the allocated GPUs. The client
-checks its host and runs with `CUDA_VISIBLE_DEVICES` empty. The router is `sgl-router` from the serving image on the first prefill host. It
-reads each worker's role from `/server_info`. KV moves over Mooncake on MNNVL. Throughput per GPU
-counts every prefill and decode GPU. A TP4 prefill with a TP8 decode needs the Ergo direct sender
-in the pinned SGLang (`SGLANG_OPT_ERGO_PD_PACK=pack`, no staging buffer). The release tool refuses
-a point that sets `SGLANG_OPT_ERGO_PD_PACK` or `SGLANG_OPT_ERGO_CTX_FA4` when the pinned SGLang
-does not define it.
+checks its host and runs with `CUDA_VISIBLE_DEVICES` empty. The router is `sgl-router` from the
+serving image on the first prefill host. It reads each worker's role from `/server_info`. KV
+moves over Mooncake on MNNVL. Throughput per GPU counts every prefill and decode GPU. A TP4
+prefill with a TP8 decode needs the Ergo direct sender in the pinned SGLang
+(`SGLANG_OPT_ERGO_PD_PACK=pack`, no staging buffer). The release tool refuses a point that sets
+`SGLANG_OPT_ERGO_PD_PACK`, `SGLANG_OPT_ERGO_CTX_FA4` or `SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION` when
+the pinned SGLang does not define it.
 
 Every worker rank runs the recipe's [server.sh](../server.sh) and [server.py](../server.py)
 unchanged against `reference/<key>-<role>.json`. [pd_layout.py](pd_layout.py) derives that

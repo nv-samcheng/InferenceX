@@ -92,11 +92,23 @@ class PdTest(unittest.TestCase):
         )
         self.assertEqual(cfg["official"]["roles"]["decode"], base["official"]["roles"]["decode"])
         self.assertEqual(cfg["client_env"]["KV_OFFLOAD_DRAM_SIZE"], "960GB")
+        policy = render("p8x1d8x1c176pol")
+        changed = policy["official"]["roles"]["prefill"]["env"]
+        self.assertEqual(changed.pop("SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION"), "1")
+        self.assertEqual(policy["official"]["roles"]["prefill"], prefill)
+        self.assertNotEqual(
+            policy["client_env"]["RECIPE_FINGERPRINT"], cfg["client_env"]["RECIPE_FINGERPRINT"]
+        )
         points = yaml.safe_load((RECIPE / "points.yaml").read_text())
-        spec = yaml.safe_load((HERE / "points.yaml").read_text())["p8x1d8x1c176"]
-        spec["prefill"]["env"]["SGLANG_OPT_ERGO_CTX_FA4"] = "4"
-        with self.assertRaises(ValueError):
-            resolve_pd(IX, "p8x1d8x1c176", spec, points, "0" * 40)
+        specs = yaml.safe_load((HERE / "points.yaml").read_text())
+        for key, flag, value in (
+            ("p8x1d8x1c176", "SGLANG_OPT_ERGO_CTX_FA4", "4"),
+            ("p8x1d8x1c176pol", "SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION", "0"),
+        ):
+            spec = json.loads(json.dumps(specs[key]))
+            spec["prefill"]["env"][flag] = value
+            with self.assertRaises(ValueError):
+                resolve_pd(IX, key, spec, points, "0" * 40)
 
     def test_role_references_serve_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

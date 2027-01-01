@@ -60,6 +60,12 @@ ROLE_ENV = {
     "SGLANG_OPT_ERGO_CTX_FA4",
     "SGLANG_OPT_ERGO_PD_PACK",
     "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH",
+    "SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION",
+}
+# Opt-in role settings and the only value a point may give each.
+ROLE_FLAGS = {
+    "SGLANG_OPT_ERGO_CTX_FA4": FEATURES["SGLANG_OPT_ERGO_CTX_FA4"],
+    "SGLANG_OPT_ERGO_SWA_CHUNK_EVICTION": "1",
 }
 MOONCAKE_ENV = {
     "MC_FORCE_MNNVL": "1",
@@ -127,10 +133,9 @@ def role_config(
     check(set(spec) <= {"template", "args", "env"}, f"unknown {name} key")
     check(set(spec.get("args", {})) <= ROLE_ARGS, f"unsupported {name} serving argument")
     check(set(spec.get("env", {})) <= ROLE_ENV, f"unsupported {name} environment key")
-    fa4 = "SGLANG_OPT_ERGO_CTX_FA4"
     check(
-        spec.get("env", {}).get(fa4) in (None, FEATURES[fa4]),
-        f"{name} FA4 context attention differs from the recipe setting",
+        all(spec.get("env", {}).get(key) in (None, value) for key, value in ROLE_FLAGS.items()),
+        f"{name} opt-in setting differs from its supported value",
     )
     template = spec["template"]
     base = resolve(ix, template, points[template], revision)
