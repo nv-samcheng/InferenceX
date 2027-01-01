@@ -33,7 +33,7 @@ source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars IX RECIPE IX_SHA R POINT_BASE GEN BUNDLE
 test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
 export PYTHONPATH="$IX/inferencex-e2e"
-python3.11 -B "$RECIPE/pd/pd_release.py" "$POINT_BASE" "$BUNDLE" \
+python3.11 -B "$RECIPE/pd/pd_release.py" "$POINT_BASE" agentx "$BUNDLE" \
     "$R/integration/$IX_SHA/client/runtime.sha256" "$R/integration/$IX_SHA/inputs/weka.sha256" \
     "$R/scripts/$GEN"
 site_vars=(R MAIN DRAFT JOB_PREFIX EXPECTED_ACCOUNT EXPECTED_CLUSTER EXPECTED_USER
@@ -128,3 +128,24 @@ if not json.loads((run / "smoke.json").read_text())["passed"]:
     raise ValueError("functional check")
 PY
 ```
+
+## Native quality gates
+
+A timed point is valid only with a native release of the same point, `${POINT_BASE}quality`. Seal
+it as above with `native` instead of `agentx`, add `pd_quality.sh` to the `bash -n` list, and
+submit it the same way with `POINT` ending in `quality`. The servers run without simulated
+acceptance and each worker's `server-mode.json` attests it. After the functional check,
+[pd_quality.sh](pd_quality.sh) runs [pd_quality.py](pd_quality.py) on the client host with no
+visible GPUs:
+
+- SPEED-Bench: the official `infx.bench al-gate` through the router, scraping every worker's
+  `/metrics`. [pd_speed.py](pd_speed.py) computes the acceptance length with the official reader
+  and also requires prefill-only `engine_type` labels on prefill workers, no counter resets, one
+  request per prompt on each role, decode generation equal to the client's completion tokens and
+  no decode retractions. A mislabelled or missing worker would bias the official sum silently.
+- GSM8K and GPQA Diamond at the point's concurrency through the router, checked by the recipe's
+  `quality.py` with the prefill/decode topology (`tp`/`ep` come from the prefill role).
+
+The verdict is `$RUN/quality/quality.json`, with the client's host, GPU mask and CPU affinity
+in `placement-stage.json` and `placement-run.json`. Recompute it from the run directory with
+`pd_quality.py audit "$RUN"` in the staged client runtime.

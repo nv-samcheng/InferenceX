@@ -31,6 +31,7 @@ PD_FILES = (
     "pd_smoke.py",
 )
 RECIPE_FILES = ("build_server.py", "check_weka.py", "server.py", "server.sh")
+QUALITY_FILES = ("pd_quality.sh", "pd_quality.py", "pd_speed.py")
 
 
 def prepare(
@@ -78,9 +79,8 @@ def prepare(
     for name in RECIPE_FILES:
         shutil.copyfile(RECIPE / name, release / name)
     if mode == "native":
-        if not (HERE / "pd_quality.sh").is_file():
-            raise ValueError("missing prefill/decode native validation scripts")
-        shutil.copyfile(HERE / "pd_quality.sh", release / "pd_quality.sh")
+        for name in QUALITY_FILES:
+            shutil.copyfile(HERE / name, release / name)
         (release / "quality").mkdir()
         for file in sorted((RECIPE / "quality").iterdir()):
             if file.suffix in {".py", ".sh", ".txt", ".json"}:
