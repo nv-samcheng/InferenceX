@@ -1,12 +1,17 @@
-# GLM-5.3-Flash NVFP4 on GB300 (n16b)
+# GLM-5.3-Flash NVFP4 on GB300
 
-Scope — full run candidate.
+[Deployment pins](chart-launch.json) · [Client requirements](agentx.txt) · [Matrix](../../../../../../../../configs/glm53-runtime-review.yaml)
 
-[Deployment identity and changes](chart-launch.json) · [Client requirements](agentx.txt) · [Matrix](../../../../../../../../configs/glm53-runtime-review.yaml)
+Use the [SGLang profile](https://github.com/nv-samcheng/sglang/blob/afdf6e3e7c0a344443b338512d9b0a595a716603/python/sglang/srt/presets/glm53_flash.py)
+with [sgl-nvidia-mega](https://github.com/nv-samcheng/sgl-nvidia-mega/tree/dea672abd64e36621de78c7bc64683d83dcee6e2).
+TP8 and TP16 share the `gb300-tp8-c1` preset. The `tp16-c1` profile selects the TP16 defaults
+when SGLang loads. Explicit environment settings take precedence.
 
-Use SGLang `fd6514effe2aa8f1e995f5bf94333b7c36aa7dfa` and sgl-nvidia-mega `dea672abd64e36621de78c7bc64683d83dcee6e2`.
-This configuration uses a full-package source overlay on the pinned base image. The pinned overlay also includes [a guarded Dynamo change](dynamo-early.json). Both arms require the same overlay. Only the enabled aggregate worker releases the redundant prompt reference early within the request.
-Bind both image placeholders to the same verified local image. Check the image and any overlay against chart-launch.json.
+Bind both image placeholders to the same pinned base image and verify the full-package overlay
+against `chart-launch.json`. Use `overlay_sha256` for C1, including its guarded Dynamo patch.
+Use `c61_overlay_sha256` for disaggregated workers with the stock Dynamo handler.
+Both overlays install the same SGLang and Mega packages.
+
 Select the dedicated launcher with AgentX 1.0.14 and its pinned wheel. The general harness policy in this checkout
 selects a later version and is outside this experiment.
 
@@ -16,7 +21,7 @@ From inferencex-e2e with the srt-slurm submodule initialized, use the following 
 uv run --locked --extra recipes infx generate \
   --config-file configs/glm53-runtime-review.yaml \
   --config-key 'glm5.3flash-fp4-gb300-dynamo-sglang-agentic-*' \
-  --output-dir ./glm53-n16b
+  --output-dir ./glm53-tp16-preset
 ```
 
 TP4, TP8 and TP16 use one aggregate worker at concurrency one. C61 uses two TP2 prefill and four TP4 decode workers.
