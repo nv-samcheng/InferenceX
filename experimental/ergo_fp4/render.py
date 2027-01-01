@@ -80,6 +80,8 @@ FEATURES = {
     "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH": "1",
     "SGLANG_OPT_ERGO_UP_RELU2_TP8_M16": "1",
 }
+# Bits 1-8 schedule Q8 (DS7) verification and bit 16 Q7 (DS6) B1-4, so each value serves one block size.
+BQV_SCHEDULES = {"3": 7, "9": 7, "16": 6}
 EP8_XOR = {
     "SGLANG_OPT_ERGO_EP8_REPLICAS": "8",
     "SGLANG_OPT_ERGO_EP_REPLICAS_MIN_ROWS": "1",
@@ -96,15 +98,18 @@ ENV = {
     "SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS",
     "SGLANG_ERGO_SP_REPLICATED_SHARED",
     "SGLANG_HICACHE_SWA_HOST_RATIO",
+    "SGLANG_OPT_BQV_SEGMENT",
     "SGLANG_OPT_BQV_VERIFY",
     "SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS",
     "SGLANG_OPT_ERGO_BCG_QK_MIN_TOKENS",
     "SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS",
     "SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE",
+    "SGLANG_OPT_ERGO_PE_T32_DEPTH",
     "SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV",
     "SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR",
     "SGLANG_OPT_ERGO_SP_PREFILL_BM128_ROWS",
     "SGLANG_OPT_ERGO_TOP_P_SM103_PLAN",
+    "SGLANG_OPT_ERGO_TOP_P_SM103_RADIX",
     "SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS",
 }
 
@@ -208,6 +213,24 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and patch.get("SGLANG_OPT_ERGO_PE8_COALESCED") == "1",
             "stable PE8 requires coalesced producers",
         )
+    depth = patch.get("SGLANG_OPT_ERGO_PE_T32_DEPTH")
+    if depth is not None:
+        check(
+            pe and patch.get("SGLANG_OPT_ERGO_PE_T16") == "1"
+            and depth in ("6", "7")
+            and int(depth) == args.get("speculative-dspark-block-size"),
+            "PE T32 needs PE8 with T16 and a DS6 or DS7 depth equal to the block size",
+        )
+    if "SGLANG_OPT_ERGO_TOP_P_SM103_RADIX" in patch:
+        # SGLang ignores radix under local TP top-p; the measured radix rows kept the stock plan.
+        check(
+            patch["SGLANG_OPT_ERGO_TOP_P_SM103_RADIX"] == "1"
+            and "SGLANG_OPT_ERGO_TOP_P_SM103_PLAN" not in env
+            and env.get("SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL") != "1",
+            "SM103 radix top-p needs the stock launch plan and global TP top-p",
+        )
+    if "SGLANG_OPT_BQV_SEGMENT" in patch:
+        check(patch["SGLANG_OPT_BQV_SEGMENT"] == "0", "BQV segment must keep the stock B65-128 schedule")
     if "ERGO_DG_SPLIT_HINTS" in patch:
         check(
             patch["ERGO_DG_SPLIT_HINTS"] == "1"
@@ -246,6 +269,7 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
     fixed = extra.copy()
     if patch.get("SGLANG_OPT_ERGO_SP_PREFILL_GRAPH") == "1":
         fixed.discard("SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS")
+    fixed.discard("SGLANG_OPT_BQV_SCHEDULE_V2")
     check(all(patch[k] == FEATURES[k] for k in fixed), "unexpected feature setting")
     check(
         ("ERGO_DG_GRID_COMBINE" in extra) == ("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS" in extra),
@@ -262,10 +286,10 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             "grid combine requires the TP8 C64-C80 recipe",
         )
     if "SGLANG_OPT_BQV_SCHEDULE_V2" in extra:
+        block = BQV_SCHEDULES.get(patch["SGLANG_OPT_BQV_SCHEDULE_V2"])
         check(
-            env.get("SGLANG_OPT_BQV_VERIFY") == "1"
-            and args["speculative-dspark-block-size"] == 7,
-            "schedule 3 requires BQV verification and DS7",
+            env.get("SGLANG_OPT_BQV_VERIFY") == "1" and block == args["speculative-dspark-block-size"],
+            "BQV schedule needs BQV verification and its block size",
         )
     if "SGLANG_OPT_ERGO_DRAFT_OWNER_ROWS" in extra:
         check(
