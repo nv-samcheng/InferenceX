@@ -32,6 +32,11 @@ PD_FILES = (
 )
 RECIPE_FILES = ("build_server.py", "check_weka.py", "server.py", "server.sh")
 QUALITY_FILES = ("pd_quality.sh", "pd_quality.py", "pd_speed.py")
+# Opt-in flags absent from the V3 pins. A pinned SGLang without them would ignore the setting.
+PINNED_FLAGS = {
+    "SGLANG_OPT_ERGO_CTX_FA4": "the FA4 context attention",
+    "SGLANG_OPT_ERGO_PD_PACK": "the Ergo mixed-TP sender",
+}
 
 
 def prepare(
@@ -68,8 +73,9 @@ def prepare(
             raise ValueError("missing SGLang environment definitions")
         defined = member.read().decode()
     for role in config["official"]["roles"].values():
-        if "SGLANG_OPT_ERGO_PD_PACK" in role["env"] and "SGLANG_OPT_ERGO_PD_PACK =" not in defined:
-            raise ValueError("the pinned SGLang lacks the Ergo mixed-TP sender")
+        for flag, feature in PINNED_FLAGS.items():
+            if flag in role["env"] and f"{flag} =" not in defined:
+                raise ValueError(f"the pinned SGLang lacks {feature}")
     config["ergo_mode"] = mode
     key = point + ("final" if mode == "agentx" else "quality")
     config["key"] = key

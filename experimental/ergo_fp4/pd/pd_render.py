@@ -13,7 +13,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from render import check, resolve  # noqa: E402
+from render import FEATURES, check, resolve  # noqa: E402
 
 from pd_layout import fingerprint  # noqa: E402
 
@@ -45,6 +45,7 @@ ROLE_ARGS = {
     "hicache-write-policy",
     "max-prefill-tokens",
     "max-running-requests",
+    "mem-fraction-static",
     "prefill-decode-interval",
     "prefill-decode-interval-min-bs",
     "schedule-policy",
@@ -56,6 +57,7 @@ ROLE_ENV = {
     "SGLANG_ERGO_SP_ATTN_PEER_MIN_TOKENS",
     "SGLANG_ERGO_SP_REPLICATED_SHARED",
     "SGLANG_HICACHE_SWA_HOST_RATIO",
+    "SGLANG_OPT_ERGO_CTX_FA4",
     "SGLANG_OPT_ERGO_PD_PACK",
     "SGLANG_OPT_ERGO_SP_PREFILL_GRAPH",
 }
@@ -125,6 +127,11 @@ def role_config(
     check(set(spec) <= {"template", "args", "env"}, f"unknown {name} key")
     check(set(spec.get("args", {})) <= ROLE_ARGS, f"unsupported {name} serving argument")
     check(set(spec.get("env", {})) <= ROLE_ENV, f"unsupported {name} environment key")
+    fa4 = "SGLANG_OPT_ERGO_CTX_FA4"
+    check(
+        spec.get("env", {}).get(fa4) in (None, FEATURES[fa4]),
+        f"{name} FA4 context attention differs from the recipe setting",
+    )
     template = spec["template"]
     base = resolve(ix, template, points[template], revision)
     check(base["physical_gpus"] == tp, f"{name} template {template} is not TP{tp}")

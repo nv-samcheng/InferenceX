@@ -82,6 +82,22 @@ class PdTest(unittest.TestCase):
         self.assertEqual([len(w["nodes"]) for w in layout["workers"]], [2, 2])
         self.assertEqual(layout["client"], "nvl72a-T04")
 
+    def test_fa4_prefill_point(self) -> None:
+        base, cfg = render("p8x1d8x1c184"), render("p8x1d8x1c176")
+        prefill = cfg["official"]["roles"]["prefill"]
+        self.assertEqual(prefill["env"]["SGLANG_OPT_ERGO_CTX_FA4"], "8")
+        self.assertEqual(prefill["env"]["SGLANG_HICACHE_SWA_HOST_RATIO"], "0.04")
+        self.assertEqual(
+            (prefill["args"]["hicache-size"], prefill["args"]["mem-fraction-static"]), (120, 0.95)
+        )
+        self.assertEqual(cfg["official"]["roles"]["decode"], base["official"]["roles"]["decode"])
+        self.assertEqual(cfg["client_env"]["KV_OFFLOAD_DRAM_SIZE"], "960GB")
+        points = yaml.safe_load((RECIPE / "points.yaml").read_text())
+        spec = yaml.safe_load((HERE / "points.yaml").read_text())["p8x1d8x1c176"]
+        spec["prefill"]["env"]["SGLANG_OPT_ERGO_CTX_FA4"] = "4"
+        with self.assertRaises(ValueError):
+            resolve_pd(IX, "p8x1d8x1c176", spec, points, "0" * 40)
+
     def test_role_references_serve_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for role, tp in (("prefill", 4), ("decode", 8)):
