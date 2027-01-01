@@ -54,6 +54,8 @@ FEATURES = {
     "SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS": "64",
     "SGLANG_LOG_ERGO_NATIVE_LIMITS": "1",
     "SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH": "8",
+    "SGLANG_OPT_BQV_SCHEDULE_V2": "3",
+    "SGLANG_OPT_ERGO_DRAFT_OWNER_ROWS": "1",
     "SGLANG_OPT_DSPARK_TP_TOP_P": "1",
     "SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL": "1",
     "SGLANG_OPT_ERGO_MATCHED_COMMIT_COLUMNS": "1",
@@ -154,6 +156,19 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
             and env.get("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M") == "19"
             and env.get("SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK") == "3840",
             "grid combine requires the TP8 C64-C80 recipe",
+        )
+    if "SGLANG_OPT_BQV_SCHEDULE_V2" in extra:
+        check(
+            env.get("SGLANG_OPT_BQV_VERIFY") == "1"
+            and args["speculative-dspark-block-size"] == 7,
+            "schedule 3 requires BQV verification and DS7",
+        )
+    if "SGLANG_OPT_ERGO_DRAFT_OWNER_ROWS" in extra:
+        check(
+            env.get("SGLANG_OPT_DSPARK_VOCAB_PARALLEL_DRAFT") == "1"
+            and env.get("SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL") == "1"
+            and args["speculative-dspark-block-size"] == 7,
+            "draft owner rows require vocabulary-parallel DS7 with local TP top-p",
         )
     if "SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL" in extra:
         check("SGLANG_OPT_DSPARK_TP_TOP_P" in extra, "local top-p requires TP top-p")

@@ -170,6 +170,45 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(twin["official"], colocated["official"])
         self.assertFalse(twin["dedicated_client"])
 
+    def test_sp513_stacks(self) -> None:
+        points = yaml.safe_load((HERE / "points.yaml").read_text())
+        for old, new, flags in (
+            ("tp8c72fqcolo", "tp8c72fsqcolo", {}),
+            (
+                "tp8c76ekcolo",
+                "tp8c76fbcolo",
+                {
+                    "SGLANG_OPT_ERGO_BCG_QK_MIN_TOKENS": "1",
+                    "SGLANG_OPT_BQV_SCHEDULE_V2": "3",
+                    "SGLANG_OPT_ERGO_DRAFT_OWNER_ROWS": "1",
+                },
+            ),
+        ):
+            expected = copy.deepcopy(points[old])
+            expected["env"].update(flags, SGLANG_ERGO_PREFILL_SEQ_PARALLEL_MIN_TOKENS="513")
+            self.assertEqual(points[new], expected)
+            a, b = [resolve(IX, k, points[k], "0" * 40) for k in (old, new)]
+            self.assertEqual(a["example_argv"], b["example_argv"])
+            self.assertEqual(b["golden_acceptance_length"], "4.07")
+            self.assertFalse(b["dedicated_client"])
+            self.assertEqual((b["nodes"], b["physical_gpus"]), (2, 8))
+            self.assertNotIn("placement", b["official"]["benchmark"])
+
+        key = "tp8c76fbcolo"
+        for flag, value in (
+            ("SGLANG_OPT_BQV_VERIFY", "0"),
+            ("SGLANG_OPT_BQV_SCHEDULE_V2", "4"),
+            ("SGLANG_OPT_ERGO_DRAFT_OWNER_ROWS", "2"),
+            ("SGLANG_OPT_DSPARK_TP_TOP_P_LOCAL", None),
+        ):
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                bad = copy.deepcopy(points[key])
+                if value is None:
+                    del bad["env"][flag]
+                else:
+                    bad["env"][flag] = value
+                resolve(IX, key, bad, "0" * 40)
+
     def test_compe_points(self) -> None:
         points = yaml.safe_load((HERE / "points.yaml").read_text())
         for key, conc in (("tp8c72ekcolo", 72), ("tp8c76ekcolo", 76), ("tp8c72fqcolo", 72)):
