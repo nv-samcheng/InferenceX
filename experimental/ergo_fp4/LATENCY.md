@@ -76,3 +76,9 @@ The `tp8c2early`, `tp8c4early`, `tp8c6early` and `tp8c8early` clients exercise o
 Use `fleetc48load` and `fleetc64load` to complete the range of one to four clients per available worker slot on the two-worker service. The same routing policy, cache storage, eight running slots per worker and speculative settings apply to all four loads. The first two measurements used 16 and 32 clients. Each client may have a varying number of HTTP requests in flight. Client concurrency alone does not measure occupancy.
 
 Check the 48-client service first if the earlier measurements leave midrange coverage open. Attempt 64 clients only if there is a remaining gap and both rates improve at 48 versus 32 without errors, cancellations, retractions, idle workers or signs of starvation. Check waiting time, latency tails and per-worker request counts. Use the same independent full validation as the lower loads. The workload was used in prior experiments.
+
+## Full offered load on the interval-enabled worker
+
+Use `tp8c64serve` to measure the 64-slot `tp8c48serve` configuration when offered 64 clients. The service remains unchanged at both client loads. Its interval remains eight decode steps when at least sixteen requests are running. Target and draft share eight GPUs. A dedicated client host reserves four additional GPUs.
+
+This follow-up was selected after the first two 48-client measurements. The interval-enabled service had higher interactivity and throughput and lower aggregate TTFT and end-to-end latency. Its first-token latency was worse during bursts of overlapping requests. The two trials shared a fabric domain, so the aggregate differences alone cannot establish a scheduling benefit. The initial cost margin was small enough to warrant checking the service at full client load. Report the tails, per-session waiting time, retractions and cancellations.

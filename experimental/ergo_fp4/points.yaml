@@ -2363,7 +2363,7 @@ tp8c8diag:
     SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS: '1'
     SGLANG_OPT_ERGO_CTX_FA4: '8'
     SGLANG_OPT_TRTLLM_MHA_CTX_HOST_OFFSETS: '1'
-tp8c48serve:
+tp8c48serve: &serve64
   template: tp8c36
   args:
     max-running-requests: 64
@@ -3069,3 +3069,6 @@ tp8c8causal:
 # Offered load below the eight-slot capacity, without changing admission.
 tp8c2early: *early
 tp8c4early: *early
+
+# Reuse the interval-enabled service at full offered load.
+tp8c64serve: *serve64

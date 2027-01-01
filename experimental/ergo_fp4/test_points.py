@@ -15,6 +15,16 @@ GOLDEN = {1: "1.85", 2: "2.52", 3: "3.06", 4: "3.44", 5: "3.73", 6: "3.96", 7: "
 
 
 class RecipeTest(unittest.TestCase):
+    def test_full_offered_load(self) -> None:
+        options = yaml.safe_load((HERE / "points.yaml").read_text())
+        base, alt = "tp8c48serve", "tp8c64serve"
+        self.assertEqual(options[base], options[alt])
+        control = resolve(IX, base, copy.deepcopy(options[base]), "0" * 40)
+        full = resolve(IX, alt, copy.deepcopy(options[alt]), "0" * 40)
+        self.assertEqual(full["client_env"]["CONC"], "64")
+        self.assertEqual(full["client_env"]["DURATION"], "3600")
+        self.assertEqual(full["official"], control["official"])
+
     def test_early_offered_load(self) -> None:
         settings = yaml.safe_load((HERE / "points.yaml").read_text())
         for load in (2, 4, 6):
