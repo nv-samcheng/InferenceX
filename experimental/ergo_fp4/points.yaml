@@ -2064,7 +2064,7 @@ tp8c8free:
     SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS: '64'
     SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS: '16'
     SGLANG_OPT_ERGO_TP_EXPERTS_SCHED: '1'
-tp8c8early:
+tp8c8early: &early
   template: tp8c24
   args:
     max-running-requests: 8
@@ -2134,7 +2134,7 @@ tp8c8early:
     - 6144
     min-free-slots-delay: 1
     speculative-dspark-block-size: 7
-  env:
+  env: &early_env
     SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: '1'
     SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
     SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER: '1'
@@ -3058,3 +3058,10 @@ tp8c8fcrows:
 # Apply the same 64-slot worker at one quarter and one half of the slots.
 tp8c16ready: *ready64
 tp8c32ready: *ready64
+
+# Same C8 service, enabling only the BF16 context path.
+tp8c8causal:
+  <<: *early
+  env:
+    <<: *early_env
+    SGLANG_OPT_ERGO_CTX_FA4: '8'

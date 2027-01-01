@@ -15,6 +15,17 @@ GOLDEN = {1: "1.85", 2: "2.52", 3: "3.06", 4: "3.44", 5: "3.73", 6: "3.96", 7: "
 
 
 class RecipeTest(unittest.TestCase):
+    def test_context_comparison(self) -> None:
+        settings = yaml.safe_load((HERE / "points.yaml").read_text())
+        base, alt = "tp8c8early", "tp8c8causal"
+        control = resolve(IX, base, copy.deepcopy(settings[base]), "0" * 40)
+        changed = resolve(IX, alt, copy.deepcopy(settings[alt]), "0" * 40)
+        worker = changed["official"]["roles"]["agg"]
+        self.assertEqual(worker["env"].pop("SGLANG_OPT_ERGO_CTX_FA4"), "8")
+        self.assertEqual(control["official"], changed["official"])
+        for key in ("CONC", "DURATION"):
+            self.assertEqual(control["client_env"][key], changed["client_env"][key])
+
     def test_ready_offered_load(self) -> None:
         options = yaml.safe_load((HERE / "points.yaml").read_text())
         base = "tp8c48ready"
