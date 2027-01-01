@@ -249,6 +249,10 @@ def resolve_pd(
     # The PD layout places the client, so the template's client host does not carry over.
     recipe["benchmark"].pop("placement", None)
     pool = hicache_pool_gb(roles, layout)
+    bench = recipe["benchmark"]["env"]
+    bench.pop("KV_OFFLOAD_DRAM_SIZE", None)
+    if pool:
+        bench["KV_OFFLOAD_DRAM_SIZE"] = f"{pool}GB"
     env = client_env(bases["decode"]["client_env"], layout, conc, pool)
     gpus = sum(layout[name]["tp"] * layout[name]["workers"] for name in ROLES)
     check(_gpu_shape(env)[1] == gpus, "physical GPU count")
@@ -260,7 +264,8 @@ def resolve_pd(
         check(key in SGLANG_VARIABLES and key not in roles[role]["env"], "unexpected acceptance")
         roles[role]["env"][key] = json.loads(value)
     size_decode_gathers(roles["decode"])
-    dedicated = bool(spec.get("client", {}).get("dedicated"))
+    dedicated = spec.get("client", {}).get("dedicated", False)
+    check(type(dedicated) is bool, "client.dedicated must be true or false")
     cli_env = dict(
         env,
         TOKENIZER="/path/to/Ergo",

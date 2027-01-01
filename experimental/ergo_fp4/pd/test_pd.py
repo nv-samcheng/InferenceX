@@ -65,7 +65,9 @@ class PdTest(unittest.TestCase):
             (env["DISAGG"], env["CONC"], env["PREFILL_TP"], env["DECODE_TP"]),
             ("true", "64", "4", "8"),
         )
-        self.assertEqual(env["KV_OFFLOAD_DRAM_SIZE"], f"{prefill['args']['hicache-size'] * 4}GB")
+        pool = f"{prefill['args']['hicache-size'] * 4}GB"
+        self.assertEqual(env["KV_OFFLOAD_DRAM_SIZE"], pool)
+        self.assertEqual(cfg["official"]["benchmark"]["env"]["KV_OFFLOAD_DRAM_SIZE"], pool)
 
     def test_equal_tp_point(self) -> None:
         cfg = render("p8x1d8x1c184")
