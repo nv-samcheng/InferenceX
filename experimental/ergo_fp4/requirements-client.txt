@@ -1,4 +1,4 @@
-agentx-harness==1.0.14
+agentx-harness==1.0.15
 aiofiles==24.1.0
 aiohappyeyeballs==2.7.1
 aiohttp==3.13.5
@@ -76,7 +76,7 @@ prometheus-client==0.23.1
 propcache==0.5.4
 protobuf==7.37.1
 psutil==7.0.0
-pyarrow==27.0.0
+pyarrow==26.0.1
 pycparser==3.12
 pydantic==2.14.4
 pydantic-core==2.50.5

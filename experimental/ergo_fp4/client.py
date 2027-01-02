@@ -207,7 +207,7 @@ def main(mode: str) -> int:
     meta["transport_sha256"] = digest(transport)
     require(
         sys.version_info[:2] == (3, 11)
-        and meta["agentx"] == "1.0.14"
+        and meta["agentx"] == "1.0.15"
         and meta["transport_sha256"]
         == "3384f8fab4c12f0b0163fc90c3efef2166c0c4494d36279db06082bb4401ce01"
         and platform.machine() == "aarch64",

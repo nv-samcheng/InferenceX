@@ -9,6 +9,15 @@ Linux aarch64, Python 3.11+, Bash, GNU tar, curl, a C compiler, network
 access for pinned dependencies and datasets, and about 30 GiB of free
 local temporary space. The packing step can run on a different host.
 
+For Ergo, [the direct client requirements](requirements-agentx.txt) combine
+the [model-specific harness constraint](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/configs/agentx-harness-versions.yaml#L6)
+with the [AgentX dataset requirements](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/infx/bench/agentic/requirements.txt).
+Install these alongside [the exact package lock](requirements-client.txt):
+AgentX 1.0.15, datasets 5.2.0 and PyArrow 26.0.1. Do not use the fork's
+global bootstrap or a prior client archive. Both timed `agentx` and Native
+SPEED-Bench `aiperf` use this prebuilt environment. The separate lm-eval
+environment has its own [lock](quality/eval-requirements.txt).
+
 ```bash
 set -eo pipefail
 umask 077
@@ -85,7 +94,7 @@ e2e="$work/inferencex-e2e"
 recipe="$work/experimental/ergo_fp4"
 q="$recipe/quality"
 qa="$work/artifacts/quality"
-python3 -IB "$recipe/build_client.py" "$work/client" "$e2e/infx/bench/agentic/requirements.txt"
+python3 -IB "$recipe/build_client.py" "$work/client" "$recipe/requirements-agentx.txt"
 cmp client/installed.txt "$recipe/requirements-client.txt"
 cp client/{runtime.tar,runtime.sha256,installed.txt} artifacts/client/
 (

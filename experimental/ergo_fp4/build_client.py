@@ -88,6 +88,7 @@ def build(output: Path, requirements: Path) -> None:
     if installed != frozen.read_bytes():
         raise RuntimeError("client packages differ from requirements-client.txt")
     run("venv/bin/agentx", "profile", "--help", capture=True)
+    run("venv/bin/aiperf", "profile", "--help", capture=True)
     run(
         "tar",
         "--exclude=__pycache__",
@@ -111,8 +112,6 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path, help="New client directory")
-    parser.add_argument(
-        "requirements", type=Path, help="inferencex-e2e/infx/bench/agentic/requirements.txt"
-    )
+    parser.add_argument("requirements", type=Path, help="Ergo constraints: requirements-agentx.txt")
     args = parser.parse_args()
     build(args.output.absolute(), args.requirements.resolve(strict=True))

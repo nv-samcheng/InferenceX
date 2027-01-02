@@ -37,7 +37,8 @@ def check() -> dict[str, object]:
     from huggingface_hub import hf_hub_download
 
     versions = {p: version(p) for p in ("agentx-harness", "huggingface-hub", "datasets", "pyarrow")}
-    require(versions["agentx-harness"] == "1.0.14", "Unexpected AgentX version")
+    require(versions["agentx-harness"] == "1.0.15", "Unexpected AgentX version")
+    require(versions["pyarrow"] == "26.0.1", "Unexpected PyArrow version")
     hub = home / "hub" / ("datasets--" + REPO.replace("/", "--"))
     snapshots = sorted(d.name for d in (hub / "snapshots").iterdir() if d.is_dir())
     require(snapshots == [REV], "Need exactly one expected snapshot for InferenceX")
