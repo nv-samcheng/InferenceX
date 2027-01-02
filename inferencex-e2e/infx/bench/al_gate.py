@@ -168,17 +168,18 @@ def _measure(
     document.update(accepted_tokens=accepted, verifications=verifications)
     if runtime.prebuilt:
         from infx.bench.ergo_acceptance import draft_counts
+        from infx.results.agentic.validate_agentic_result import check_strict_export
 
+        check_strict_export(export)
         if not verifications or accepted is None or accepted < 0:
             raise BenchError("Missing or invalid draft counters")
         if export.get("request_count", {}).get("avg") != len(prompts):
             raise BenchError("Incomplete SPEED-Bench collection")
-        for metric in ("cancelled_request_count", "canceled_request_count", "request_error_rate"):
-            if export.get(metric, {}).get("avg"):
-                raise BenchError(f"Nonzero {metric}")
-        correct, proposed, steps = draft_counts(raw)
-        if steps != verifications:
-            raise BenchError("SPEED-Bench responses disagree with server verification count")
+        if export.get("request_error_rate", {}).get("avg"):
+            raise BenchError("Nonzero request_error_rate")
+        correct, proposed, steps = draft_counts(raw, gamma=tokens)
+        if steps != verifications or not (0 <= accepted <= proposed):
+            raise BenchError("SPEED-Bench responses disagree with server counters")
         document.update(
             correct_drafts=correct, proposed_drafts=proposed, acceptance_ratio=correct / proposed
         )

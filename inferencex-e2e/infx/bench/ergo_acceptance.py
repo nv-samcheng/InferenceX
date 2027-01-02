@@ -7,9 +7,10 @@ from collections import Counter
 from pathlib import Path
 
 from infx.bench.env import BenchError
+from infx.results.agentic.validate_agentic_result import invalid_record
 
 
-def draft_counts(root: Path) -> tuple[int, int, int]:
+def draft_counts(root: Path, *, gamma: int) -> tuple[int, int, int]:
     """Require one completed event stream per prompt, with explicit draft counts."""
     with (root / "prompts.jsonl").open() as stream:
         pending = Counter(json.loads(line)["text"] for line in stream)
@@ -17,7 +18,14 @@ def draft_counts(root: Path) -> tuple[int, int, int]:
     with (root / "aiperf_artifacts" / "profile_export_raw.jsonl").open() as stream:
         for line in stream:
             record = json.loads(line)
-            if record.get("status") != 200 or record.get("error"):
+            metadata = record.get("metadata", {})
+            if (
+                record.get("status") != 200
+                or invalid_record(record)
+                or not isinstance(metadata, dict)
+                or invalid_record(metadata)
+                or metadata.get("benchmark_phase", "profiling") != "profiling"
+            ):
                 raise BenchError("Failed SPEED-Bench response")
             prompt = record["payload"]["prompt"]
             if isinstance(prompt, list):
@@ -55,7 +63,10 @@ def draft_counts(root: Path) -> tuple[int, int, int]:
                 details[key]
                 for key in ("spec_num_correct_drafts", "spec_num_proposed_drafts", "spec_verify_ct")
             )
-            if any(type(n) is not int for n in (c, p, v)) or not (0 <= c <= p and p >= v > 0):
+            # DSpark verifies gamma draft tokens and one bonus per step.
+            if any(type(n) is not int for n in (c, p, v)) or not (
+                0 <= c <= p and v > 0 and p == gamma * v
+            ):
                 raise BenchError("Invalid SGLang draft counts")
             correct += c
             proposed += p

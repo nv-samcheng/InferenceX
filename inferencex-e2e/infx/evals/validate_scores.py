@@ -15,6 +15,14 @@ from pathlib import Path
 CONC_SUFFIX_RE = re.compile(r"_conc(\d+)(?:_\d+)?\.json$")
 
 
+def valid_ergo_score(metrics: object) -> bool:
+    """Both shipped native task definitions use the strict-match filter."""
+    if not isinstance(metrics, dict):
+        return False
+    score = metrics.get("exact_match,strict-match")
+    return type(score) in (int, float) and 0 <= score <= 1
+
+
 def load_config(path: str) -> dict:
     """Load YAML or JSON thresholds, including legacy flat configs."""
     with open(path) as f:
@@ -400,8 +408,8 @@ def main() -> int:
         if strict_ergo:
             for task, count in (("gsm8k", 1319), ("gpqa_diamond", 396)):
                 invalid, effective = invalid_effective_count(data, task)
-                if not results.get(task) or invalid or effective != count:
-                    print(f"FAIL: {f} requires {count} samples of {task}", file=sys.stderr)
+                if not valid_ergo_score(results.get(task)) or invalid or effective != count:
+                    print(f"FAIL: {f} requires {count} samples and a valid {task} score", file=sys.stderr)
                     failed = True
         file_checked = checked
         for task, metrics in results.items():

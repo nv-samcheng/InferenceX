@@ -70,6 +70,7 @@ def test_ergo_production(tmp_path: Path) -> None:
         run = SrtRun(None, None, request, None, env, None, None)
         assert run.packaged_ergo
         client = recipe["benchmark"]["env"]
+        assert client.get("KV_P2P_TRANSFER") == ("mooncake" if conc == 192 else None)
         assert plan.output_dir == Path("/logs")
         expected_gpus = {1: 8, 16: 16, 32: 16, 96: 8, 192: 24}[conc]
         assert _gpu_shape(client)[1] == expected_gpus
@@ -214,7 +215,7 @@ def test_raw_speed_drafts(tmp_path: Path) -> None:
     directory = tmp_path / "aiperf_artifacts"
     directory.mkdir()
     (tmp_path / "prompts.jsonl").write_text(json.dumps({"text": "question"}))
-    details = {"spec_num_correct_drafts": 4, "spec_num_proposed_drafts": 12, "spec_verify_ct": 2}
+    details = {"spec_num_correct_drafts": 4, "spec_num_proposed_drafts": 14, "spec_verify_ct": 2}
     packets = [
         {"name": "data", "value": json.dumps({"choices": [{"finish_reason": "stop"}]})},
         {"name": "data", "value": json.dumps({"sglext": {"spec_tokens_details": details}})},
@@ -223,11 +224,27 @@ def test_raw_speed_drafts(tmp_path: Path) -> None:
     row = {"payload": {"prompt": ["question"]}, "status": 200, "responses": [{"packets": packets}]}
     path = directory / "profile_export_raw.jsonl"
     path.write_text(json.dumps(row))
-    assert draft_counts(tmp_path) == (4, 12, 2)
+    assert draft_counts(tmp_path, gamma=7) == (4, 14, 2)
+    with pytest.raises(BenchError, match="Invalid"):
+        draft_counts(tmp_path, gamma=8)
+    for flag in ("was_cancelled", "context_overflow_skip"):
+        path.write_text(json.dumps({**row, "metadata": {flag: True}}))
+        with pytest.raises(BenchError, match="Failed"):
+            draft_counts(tmp_path, gamma=7)
     path.write_text((json.dumps(row) + "\n") * 2)
     with pytest.raises(BenchError, match="repeated"):
-        draft_counts(tmp_path)
+        draft_counts(tmp_path, gamma=7)
     packets.pop()
     path.write_text(json.dumps(row))
     with pytest.raises(BenchError, match="Missing"):
-        draft_counts(tmp_path)
+        draft_counts(tmp_path, gamma=7)
+
+
+def test_ergo_native_score_gate() -> None:
+    from infx.evals.validate_scores import valid_ergo_score
+
+    key = "exact_match,strict-match"
+    assert valid_ergo_score({key: 0.9})
+    assert not valid_ergo_score({"alias": "gpqa_diamond"})
+    for bad in (None, -0.1, True, 1.1, "0.9", float("nan")):
+        assert not valid_ergo_score({key: bad})

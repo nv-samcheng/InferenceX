@@ -7,7 +7,7 @@ a recipe, importing a package or rendering a job does not verify GPU results.
 ```sh
 git clone --branch agentx/ergo-fp4-gb300-source-handoff-0102 --single-branch https://github.com/nv-samcheng/sglang.git
 git clone --branch agentx/ergo-fp4-gb300-source-handoff-0102 --single-branch https://github.com/nv-samcheng/sgl-nvidia-mega.git
-git -C sglang checkout --detach d9016bf25e8fef6140616a9685ce9c59d0c53190
+git -C sglang checkout --detach c4cfeac9a022fd4334797dec8f8088194509a1f9
 git -C sgl-nvidia-mega checkout --detach 649d6a7dc30f1a6ecdb099b2e80e86ba31065710
 git -C InferenceX submodule update --init inferencex-e2e/utils/srt-slurm
 git -C InferenceX submodule status inferencex-e2e/utils/srt-slurm
@@ -88,13 +88,31 @@ A site should configure its own account, partition and network settings
 before submitting. Keep checkout paths accessible on the compute nodes.
 Regenerate scripts at the destination because Slurm embeds local paths.
 
-The pinned upstream scheduler syncs a host-side orchestration environment.
-To provision this in advance on an ARM64 compute-compatible host with the
-same shared filesystem, run the following from `inferencex-e2e`.
+The scheduler has its own host-side orchestration environment. Its upstream
+submodule does not ship a lockfile. Generate that lock once during setup
+and record its digest. Keep the outer InferenceX lock unchanged. On an
+ARM64 compute-compatible host with the same shared filesystem, run the
+following from `inferencex-e2e` before submitting any jobs.
 
 ```bash
-(cd utils/srt-slurm && UV_PROJECT_ENVIRONMENT="$PWD/.venv-compute" bin/uv sync --frozen --python 3.12 --no-dev)
+(
+  set -e
+  cd utils/srt-slurm
+  export UV_PROJECT_ENVIRONMENT="$PWD/.venv-compute"
+  bin/uv lock --python 3.12
+  sha256sum uv.lock
+  bin/uv sync --frozen --python 3.12 --no-dev --no-editable
+  bin/uv pip check --python .venv-compute/bin/python
+  UV_OFFLINE=1 UV_NO_BUILD=1 UV_PYTHON_DOWNLOADS=never \
+    bin/uv sync --frozen --no-editable --python 3.12 --no-dev --check
+)
 ```
+
+Require no changes in the offline check. Keep the provisioned interpreter,
+lock and environment available on compute nodes. The submission below
+passes the same sync policy to Slurm through the normal job environment.
+This applies to the host scheduler. All inference packages and both
+benchmark interpreters must already be installed separately.
 
 Read `ergo-recipes/manifest.json` for the five generated filenames.
 All server nodes have four GB300s. Only the inference GPUs count toward
@@ -153,7 +171,8 @@ checkout, render C1 by reading its filename from the generated manifest.
 recipe=ergo-recipes/$(.venv/bin/python -c 'import json; print(next(r["file"] for r in json.load(open("ergo-recipes/manifest.json"))["recipes"] if r["matrix"]["conc"] == [1]))')
 site="$PWD/utils/srt-slurm/srtslurm.yaml"
 SRTSLURM_CONFIG="$site" .venv/bin/srtctl render -f "$recipe" --to rendered-c1 --no-preflight --yes
-SRTSLURM_CONFIG="$site" .venv/bin/srtctl apply -f "$recipe" --serve-only \
+UV_NO_EDITABLE=1 UV_FROZEN=1 UV_OFFLINE=1 UV_NO_BUILD=1 UV_PYTHON_DOWNLOADS=never \
+  SRTSLURM_CONFIG="$site" .venv/bin/srtctl apply -f "$recipe" --serve-only \
   --set model.container="${IMAGE:?site artifact required}" --set identity.container.image="$IMAGE" \
   --set benchmark.env.IMAGE="$IMAGE"
 ```

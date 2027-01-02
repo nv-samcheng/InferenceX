@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from infx.results.agentic.validate_agentic_result import validate_result
 
 
@@ -92,4 +94,41 @@ def test_strict_replay_checks_raw_and_aggregate_cancellations(tmp_path: Path) ->
     assert not validate_result(directory, 0, check_cancellations=True)
     aggregate["cancelled_request_count"] = {"avg": 1}
     (directory / "profile_export_aiperf.json").write_text(json.dumps(aggregate))
+    assert validate_result(directory, 0, check_cancellations=True)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {"was_cancelled": True},
+        {"metadata": {"submission_valid": False}},
+        {"metadata": {"submission_invalid_reasons": ["overflow"]}},
+        {"context_overflow_count": {"avg": 1}},
+        {"skipped_context_overflow_count": {"avg": 1}},
+        {"warmup_metrics": {"error_request_count": {"avg": 1}}},
+        {"error_summary": [{"count": 1}]},
+    ],
+)
+def test_strict_agentx_run_flags(tmp_path: Path, flags: dict) -> None:
+    directory = _write_aggregate(tmp_path, {"request_count": {"avg": 1}, **flags})
+    (directory / "profile_export.jsonl").write_text('{"error": null}\n')
+    assert validate_result(directory, 0, check_cancellations=True)
+    assert not validate_result(directory, 0)
+
+
+@pytest.mark.parametrize("phase", ["warmup", "profiling"])
+@pytest.mark.parametrize(
+    "flag", ["was_cancelled", "context_overflow_skip", "context_overflow", "skipped"]
+)
+def test_strict_agentx_per_record_flags(tmp_path: Path, phase: str, flag: str) -> None:
+    directory = _write_aggregate(
+        tmp_path,
+        {"request_count": {"avg": 1}, "metadata": {"submission_valid": True}},
+    )
+    raw = directory / "profile_export.jsonl"
+    records = [{"metadata": {"benchmark_phase": p}} for p in ("warmup", "profiling")]
+    raw.write_text("".join(json.dumps(r) + "\n" for r in records))
+    assert not validate_result(directory, 0, check_cancellations=True)
+    records[int(phase == "profiling")]["metadata"][flag] = True
+    raw.write_text("".join(json.dumps(r) + "\n" for r in records))
     assert validate_result(directory, 0, check_cancellations=True)

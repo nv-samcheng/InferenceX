@@ -362,6 +362,8 @@ def generate_recipes(
                 )
                 if backend := point.get("kv-offload-backend"):
                     client["KV_OFFLOAD_BACKEND"] = backend["name"]
+                if transfer := point.get("kv-p2p-transfer"):
+                    client["KV_P2P_TRANSFER"] = transfer
             if fabric is not None:
                 recipe = resolve_fabric(recipe, fabric)
             # A video server is a recipe service, not an inference worker role.

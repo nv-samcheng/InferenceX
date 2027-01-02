@@ -45,6 +45,51 @@ def _metric_avg(aggregate: dict[str, Any], name: str) -> float | None:
     return value
 
 
+def invalid_record(record: dict[str, Any]) -> bool:
+    """AgentX can mark a cancelled or skipped request without setting error."""
+    return (
+        any(
+            record.get(key)
+            for key in (
+                "error",
+                "error_summary",
+                "cancelled",
+                "canceled",
+                "was_cancelled",
+                "was_canceled",
+                "context_overflow",
+                "context_overflow_skip",
+                "skipped",
+                "submission_invalid_reasons",
+            )
+        )
+        or record.get("cancellation_time_ns") is not None
+        or record.get("submission_valid", True) is not True
+    )
+
+
+def check_strict_export(aggregate: dict[str, Any]) -> None:
+    metadata = aggregate.get("metadata", {})
+    if not isinstance(metadata, dict) or invalid_record(metadata) or invalid_record(aggregate):
+        raise ValueError("invalid submission, cancellation or error in run summary")
+    # Overflows skipped by AgentX need not appear in the JSONL or request counts.
+    for section in (aggregate, aggregate.get("warmup_metrics")):
+        if section is None:
+            continue
+        if not isinstance(section, dict):
+            raise ValueError("invalid aggregate metrics")
+        for metric in (
+            "error_request_count",
+            "cancelled_request_count",
+            "canceled_request_count",
+            "skipped_request_count",
+            "context_overflow_count",
+            "skipped_context_overflow_count",
+        ):
+            if _metric_avg(section, metric):
+                raise ValueError(f"nonzero {metric}")
+
+
 def validate_result(
     artifact_dir: Path, failed_request_threshold: float, *, check_cancellations: bool = False
 ) -> list[str]:
@@ -65,9 +110,7 @@ def validate_result(
         if successes is None:
             return ["request_count.avg is missing"]
         if check_cancellations:
-            for metric in ("cancelled_request_count", "canceled_request_count"):
-                if _metric_avg(aggregate, metric):
-                    return [f"nonzero {metric}"]
+            check_strict_export(aggregate)
             if completed is not None and completed != successes + errors:
                 return ["inconsistent request accounting"]
             raw = aggregate_path.parent / "profile_export.jsonl"
@@ -77,16 +120,11 @@ def validate_result(
                     if not line.strip():
                         continue
                     row = json.loads(line)
-                    if (
-                        not isinstance(row, dict)
-                        or row.get("error")
-                        or row.get("cancelled")
-                        or row.get("canceled")
-                    ):
-                        return ["invalid, failed or cancelled raw request"]
+                    if not isinstance(row, dict) or invalid_record(row):
+                        return ["invalid, failed, skipped or cancelled raw request"]
                     meta = row.get("metadata", {})
-                    if not isinstance(meta, dict) or meta.get("cancelled") or meta.get("canceled"):
-                        return ["invalid or cancelled request metadata"]
+                    if not isinstance(meta, dict) or invalid_record(meta):
+                        return ["invalid, skipped or cancelled request metadata"]
                     phase = meta.get("benchmark_phase", "profiling")
                     if phase == "warmup":
                         continue
