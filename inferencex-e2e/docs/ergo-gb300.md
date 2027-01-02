@@ -79,6 +79,23 @@ uv pip install ./utils/srt-slurm
 make -C utils/srt-slurm setup ARCH=aarch64
 ```
 
+The setup target writes `utils/srt-slurm/srtslurm.yaml`. Verify that
+`srtctl_root` points at this checkout's absolute `utils/srt-slurm` path.
+A non-editable srtctl installation needs this configuration even for local
+rendering. Without it, srtctl looks for the ARM tools in the Python
+installation. Use the generated site file with both commands below.
+A site should configure its own account, partition and network settings
+before submitting. Keep checkout paths accessible on the compute nodes.
+Regenerate scripts at the destination because Slurm embeds local paths.
+
+The pinned upstream scheduler syncs a host-side orchestration environment.
+To provision this in advance on an ARM64 compute-compatible host with the
+same shared filesystem, run the following from `inferencex-e2e`.
+
+```bash
+(cd utils/srt-slurm && UV_PROJECT_ENVIRONMENT="$PWD/.venv-compute" bin/uv sync --frozen --python 3.12 --no-dev)
+```
+
 Read `ergo-recipes/manifest.json` for the five generated filenames.
 All server nodes have four GB300s. Only the inference GPUs count toward
 the published per-GPU metrics. Record the client placement separately.
@@ -134,8 +151,11 @@ checkout, render C1 by reading its filename from the generated manifest.
 
 ```bash
 recipe=ergo-recipes/$(.venv/bin/python -c 'import json; print(next(r["file"] for r in json.load(open("ergo-recipes/manifest.json"))["recipes"] if r["matrix"]["conc"] == [1]))')
-.venv/bin/srtctl render -f "$recipe" --to rendered-c1 --no-preflight --yes
-.venv/bin/srtctl apply -f "$recipe" --serve-only --set model.container="$IMAGE" --set identity.container.image="$IMAGE"
+site="$PWD/utils/srt-slurm/srtslurm.yaml"
+SRTSLURM_CONFIG="$site" .venv/bin/srtctl render -f "$recipe" --to rendered-c1 --no-preflight --yes
+SRTSLURM_CONFIG="$site" .venv/bin/srtctl apply -f "$recipe" --serve-only \
+  --set model.container="${IMAGE:?site artifact required}" --set identity.container.image="$IMAGE" \
+  --set benchmark.env.IMAGE="$IMAGE"
 ```
 
 Define IMAGE as the site's artifact reference before submission. A service
@@ -148,8 +168,8 @@ The existing `ratio` field compares measured length with the golden length.
 Check the separate report even when the job succeeds, as CI treats that gate
 as report-only.
 For standalone timed replay omit `--serve-only` and keep each recipe's
-3,600 seconds and real acceptance. Record the actual tag or digest in the
-client metadata as well when changing the site reference. Collect the raw
+3,600 seconds and real acceptance. Use the same site reference for both
+container fields and the benchmark metadata. Collect the raw
 JSONL and aggregate from the persisted job logs. Require complete request
 accounting and zero failures and cancellations, including server logs.
 
