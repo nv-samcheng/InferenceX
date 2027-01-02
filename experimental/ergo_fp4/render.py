@@ -54,6 +54,7 @@ LOCKED_ARGS = {
     "speculative-draft-window-size",
     "speculative-num-draft-tokens",
     "speculative-num-steps",
+    "speculative-use-block-verification",
     "tensor-parallel-size",
     "tp",
     "tp-size",

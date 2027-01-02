@@ -108,6 +108,13 @@ def role_env(cfg: Json, mode: str, head_ip: str) -> dict[str, str]:
         "unexpected Ergo recipe",
     )
     require(
+        not args.get("speculative-use-block-verification")
+        and not args.get("speculative-adaptive")
+        and "speculative-accept-threshold-acc" not in args
+        and "speculative-accept-threshold-single" not in args,
+        "expected standard DSpark verification",
+    )
+    require(
         args["dtype"] == "bfloat16"
         and args["enable-fp32-lm-head"] is True
         and args["kv-cache-dtype"] == "fp8_e4m3"

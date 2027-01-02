@@ -13,7 +13,7 @@ out=$(realpath -m "$4")
 model=$(realpath "$5")
 source "$ix/benchmarks/check_env.sh"
 check_env_vars EVAL_RUNTIME_DIR EVAL_DATA_DIR PREFILL_TP PREFILL_EP DECODE_TP DECODE_EP SPEC_DECODING IS_MULTINODE
-check_env_vars RUNNER_TYPE IS_AGENTIC FRAMEWORK PRECISION MODEL_PREFIX
+check_env_vars RUNNER_TYPE IS_AGENTIC FRAMEWORK PRECISION MODEL_PREFIX EVAL_GPQA_TIMEOUT_S
 test -r "$model/config.json"
 mkdir -p "$out"
 [[ -z $(ls -A "$out") ]] || { echo "Non-empty QA output directory" >&2; exit 2; }

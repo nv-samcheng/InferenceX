@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from infx.bench import al_gate, speedbench
 from infx.bench.agentic.venv import Runtime
-from infx.golden_al_distribution import GOLDEN_DIR, curve_name, load_curve
+from infx.golden_al_distribution import GOLDEN_DIR, load_curve
 from infx.results.agentic.spec_decode import READERS, increase
 
 
@@ -95,9 +95,8 @@ def run(root: Path, evidence: dict[str, Any]) -> None:
     digest = speedbench.digest(prompts)
     require(len(prompts) == 80 and digest == speedbench.PROMPTS_SHA256, "Wrong SPEED-Bench prompts")
     block = int(env["AL_GATE_DRAFT_TOKENS"])
-    spec = {"method": "dspark", "model": "Amazon-FMR/Ergo-dspark", "num_speculative_tokens": block}
-    curve = curve_name("ergo", spec)
-    env["AL_GATE_CURVE"] = curve
+    # Only the planner knows the generation role's verifier; depth alone is ambiguous.
+    curve = env["AL_GATE_CURVE"]
     evidence.update(
         curve=curve,
         draft_tokens=block,

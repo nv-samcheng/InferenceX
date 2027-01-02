@@ -6,12 +6,13 @@ from pathlib import Path
 
 import yaml
 
+from infx.golden_al_distribution import load_curve
 from render import POINT, for_mode, resolve, superseded
 from server import mode_env, simulation
 
 HERE = Path(__file__).resolve().parent
 IX = HERE.parents[1] / "inferencex-e2e"
-GOLDEN = {1: "1.85", 2: "2.52", 3: "3.06", 4: "3.44", 5: "3.73", 6: "3.96", 7: "4.07", 8: "4.28"}
+STANDARD = load_curve("ergo-mxfp8__dspark__ergo-dspark__probabilistic-default")
 
 
 class RecipeTest(unittest.TestCase):
@@ -58,7 +59,10 @@ class RecipeTest(unittest.TestCase):
                 control = resolve(IX, base, options[base], "0" * 40)
                 changed = resolve(IX, variant, options[variant], "0" * 40)
                 block = changed["official"]["roles"]["agg"]["args"]["speculative-dspark-block-size"]
-                self.assertEqual(changed["golden_acceptance_length"], GOLDEN[block])
+                self.assertEqual(
+                    float(changed["golden_acceptance_length"]),
+                    STANDARD.acceptance("thinking_on", block),
+                )
                 for mode in ("native", "agentx"):
                     a = mode_env(for_mode(control, mode), mode, "192.0.2.1")
                     b = mode_env(for_mode(changed, mode), mode, "192.0.2.1")
@@ -91,7 +95,9 @@ class RecipeTest(unittest.TestCase):
         cfg = resolve(IX, "tp8c1pepre", expected, "0" * 40)
         self.assertEqual(cfg["client_env"]["CONC"], "1")
         self.assertEqual(cfg["physical_gpus"], 8)
-        self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+        self.assertEqual(
+            float(cfg["golden_acceptance_length"]), STANDARD.acceptance("thinking_on", 7)
+        )
 
     def test_sp_graph(self) -> None:
         points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
@@ -136,7 +142,9 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(cfg["client_env"]["CONC"], "64")
         self.assertEqual(cfg["physical_gpus"], 8)
         self.assertTrue(cfg["dedicated_client"])
-        self.assertEqual(cfg["golden_acceptance_length"], "4.07")
+        self.assertEqual(
+            float(cfg["golden_acceptance_length"]), STANDARD.acceptance("thinking_on", 7)
+        )
 
     def test_graph_peer_and_cache_controls(self) -> None:
         points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
@@ -225,7 +233,10 @@ class RecipeTest(unittest.TestCase):
                 fingerprints.add(identity)
                 args = cfg["official"]["roles"]["agg"]["args"]
                 block = args["speculative-dspark-block-size"]
-                self.assertEqual(cfg["golden_acceptance_length"], GOLDEN[block])
+                self.assertEqual(
+                    float(cfg["golden_acceptance_length"]),
+                    STANDARD.acceptance("thinking_on", block),
+                )
                 timed = mode_env(cfg, "agentx", "192.0.2.1")
                 native = mode_env(for_mode(cfg, "native"), "native", "192.0.2.1")
                 self.assertFalse(simulation(native))
@@ -290,11 +301,17 @@ class RecipeTest(unittest.TestCase):
             with self.subTest(change=change):
                 cfg = copy.deepcopy(base)
                 if change == "golden":
-                    cfg["golden_acceptance_length"] = "3.96"
+                    cfg["golden_acceptance_length"] = "4.07"
                 else:
                     cfg["official"]["roles"]["agg"]["args"][change] = None
                 with self.assertRaises(ValueError):
                     mode_env(cfg, "agentx", "192.0.2.1")
+
+    def test_native_rejects_different_verifier_before_stripping_simulation(self) -> None:
+        cfg = for_mode(resolve(IX, "tp8c8", {"template": "tp8c1"}, "0" * 40), "native")
+        cfg["official"]["roles"]["agg"]["args"]["speculative-use-block-verification"] = True
+        with self.assertRaisesRegex(ValueError, "expected standard DSpark verification"):
+            mode_env(cfg, "native", "192.0.2.1")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,12 +19,14 @@ import yaml
 from infx.bench import speedbench
 from infx.bench.agentic.venv import Runtime
 from infx.bench.eval import meta
+from infx.golden_al_distribution import load_curve
 from quality import compare_runs, quality, validate_speed
 
 HERE = Path(__file__).resolve().parent
 IX = HERE.parents[1] / "inferencex-e2e"
 REV = "0" * 40
 DEPTH = {"speculative-dspark-block-size": 7}
+STANDARD = load_curve("ergo-mxfp8__dspark__ergo-dspark__probabilistic-default")
 PD = {
     "roles": {
         "prefill": {
@@ -114,7 +117,9 @@ class RenderTest(unittest.TestCase):
         self.assertIn("http://WDECODE1:30000/metrics", cfg["example_argv"])
         for name, role in cfg["official"]["roles"].items():
             self.assertEqual(role["args"]["disaggregation-mode"], name)
-            self.assertEqual(role["env"]["SGLANG_SIMULATE_ACC_LEN"], "4.07")
+            self.assertEqual(
+                float(role["env"]["SGLANG_SIMULATE_ACC_LEN"]), STANDARD.acceptance("thinking_on", 7)
+            )
 
     def test_pool(self):
         cfg = resolve(POOL)
@@ -442,7 +447,7 @@ class DeployTest(Scratch):
                 after[u] = counters(r, total, total)
             else:
                 n = total // len(gen) + (gen.index(u) < total % len(gen))
-                after[u] = counters(r, n, n + 4070, 1000)
+                after[u] = counters(r, n, n + 4000, 1000)
         return urls, before, after
 
     def test_traffic(self):
@@ -454,7 +459,41 @@ class DeployTest(Scratch):
             qualify.fleet_traffic(run, layout),
             {"prefill0": 80, "decode0": 40, "decode1": 40},
         )
-        self.assertAlmostEqual(qualify.realized_acceptance(run), 4.07)
+        self.assertAlmostEqual(qualify.realized_acceptance(run), 4.0)
+
+    def test_failed_gate_stops_before_eval(self):
+        _, run, _ = self.deploy(PD, "native", "2")
+        target = quality.plan(run / "reference.json")
+        out = run / "quality"
+        out.mkdir()
+        manifest = out / "QA_SHA256SUMS"
+        manifest.write_text("input\n")
+        prepared = dict(
+            target,
+            job_id="2",
+            agentx_version=quality.AGENTX_VERSION,
+            input_sha256={"qa_manifest": quality.sha(manifest)},
+        )
+        put(out / "prepared.json", prepared)
+        env = {
+            "SLURM_JOB_ID": "2",
+            "MAIN": "/m",
+            "BASE_URL": quality.fleet_router(run),
+            "SPEED_DATASET": "/d",
+        }
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(
+                quality.subprocess, "run", side_effect=[None, mock.Mock(returncode=124)]
+            ),
+        ):
+            quality.launch(run, target)
+        stages = quality.read(out / "stages.json")
+        self.assertEqual(list(stages), ["speed"])
+        self.assertEqual(stages["speed"]["argv"][-1], STANDARD.name)
+        verdict = quality.audit(run)
+        self.assertEqual(verdict["status"], "fail")
+        self.assertEqual(verdict["errors"], ["speed exit 124", "eval not started"])
 
     def test_native(self):
         for patch in (PD, POOL, MIXED):
@@ -465,7 +504,10 @@ class DeployTest(Scratch):
                 (8, 24, True),
             )
             out = run / "quality"
-            put(out / "prepared.json", {**target, "job_id": "2", "input_sha256": {}})
+            put(
+                out / "prepared.json",
+                dict(target, job_id="2", agentx_version=quality.AGENTX_VERSION),
+            )
             urls, before, after = self.snapshots(layout, 80)
             speed, ev = out / "speed", out / "eval"
             put(speed / "al_gate/metrics_before.json", before)
@@ -482,11 +524,11 @@ class DeployTest(Scratch):
                     curve=target["curve"],
                     thinking_mode="thinking_on",
                     draft_tokens=7,
-                    golden_acceptance_length=4.07,
-                    accepted_tokens=3070 * n,
+                    golden_acceptance_length=STANDARD.acceptance("thinking_on", 7),
+                    accepted_tokens=3000 * n,
                     verifications=1000 * n,
-                    acceptance_length=4.07,
-                    ratio=1.0,
+                    acceptance_length=4.0,
+                    ratio=0.9926,
                     status="pass",
                     error=None,
                 ),
@@ -497,6 +539,8 @@ class DeployTest(Scratch):
                 {
                     **checked,
                     "status": "pass",
+                    "agentx_version": quality.AGENTX_VERSION,
+                    "curve_sha256": quality.sha(quality.GOLDEN_DIR / f"{STANDARD.name}.yaml"),
                     "concurrency": speedbench.REPLAY_CONCURRENCY,
                     "prompts_sha256": speedbench.PROMPTS_SHA256,
                 },
@@ -559,7 +603,7 @@ class DeployTest(Scratch):
                         start_ns=1,
                         end_ns=2,
                         returncode=0,
-                        argv=["", "", "", "", router, "", "", "", ",".join(urls)],
+                        argv=["", "", "", "", router, "", "", "7", ",".join(urls), STANDARD.name],
                     ),
                     "eval": dict(start_ns=3, end_ns=4, returncode=0, argv=["", "", router]),
                 },
@@ -569,6 +613,12 @@ class DeployTest(Scratch):
             verdict = quality.audit(run)
             self.assertEqual((verdict["status"], verdict["errors"]), ("pass", []))
             self.assertEqual(sum(verdict["eval_requests_per_worker"]), 80)
+            validated = quality.read(speed / "validation.json")
+            put(speed / "validation.json", {**validated, "curve_sha256": "0" * 64})
+            self.assertIn(
+                "wrong SPEED-Bench client or acceptance curve", quality.audit(run)["errors"][0]
+            )
+            put(speed / "validation.json", validated)
             last = list(urls)[-1]
             put(out / "eval_after.json", {**after, last: before[last]})
             self.assertIn("missed a worker", quality.audit(run)["errors"][0])

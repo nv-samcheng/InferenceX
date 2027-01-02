@@ -17,12 +17,14 @@ from infx.bench import proc, speedbench
 from infx.bench.al_gate import MAX_RATIO, MIN_RATIO
 from infx.bench.eval.lm_eval import GPQA_MIN_CONC, REF
 from infx.evals import validate_scores
+from infx.golden_al_distribution import GOLDEN_DIR
 from infx.results.agentic import spec_decode
 from infx.srt_slurm import al_gate
 
 HERE = Path(__file__).resolve().parent
 IX = proc.REPO_ROOT
 MODEL = "Amazon-FMR/Ergo"
+AGENTX_VERSION = "1.0.15"
 Json = dict[str, Any]
 COUNTERS = {"num_requests", "generation_tokens", "spec_verify_calls"}
 
@@ -237,6 +239,12 @@ def speed_check(out: Path, target: Json) -> Json:
     )
     validation = read(out / "validation.json")
     require(
+        validation["agentx_version"] == AGENTX_VERSION
+        and validation["curve"] == target["curve"]
+        and validation["curve_sha256"] == sha(GOLDEN_DIR / f"{target['curve']}.yaml"),
+        "wrong SPEED-Bench client or acceptance curve",
+    )
+    require(
         validation["status"] == "pass"
         and validation["request_count"] == 80
         and validation["error_count"] == 0
@@ -336,7 +344,7 @@ def preflight(run: Path, target: Json) -> Json:
     )
     require(os.environ["POINT"] == target["point"], "wrong reference file")
     version = importlib.metadata.version("agentx-harness")
-    require(version == "1.0.14", "wrong AgentX version")
+    require(version == AGENTX_VERSION, "wrong AgentX version")
     sources = {
         "speedbench": dataset,
         "tokenizer": Path(os.environ["MAIN"]) / "tokenizer.json",
@@ -403,6 +411,7 @@ def launch(run: Path, target: Json) -> None:
             str(out / "speed"),
             str(target["draft_tokens"]),
             ",".join(workers) if workers else f"{endpoint}/metrics",
+            target["curve"],
         ],
         "eval": [
             "bash",
@@ -431,6 +440,14 @@ def launch(run: Path, target: Json) -> None:
         stages[key] = dict(start_ns=start, end_ns=time.time_ns(), returncode=rc, argv=argv)
         save(out / "stages.json", stages)
         print(f"{key} returned {rc}", flush=True)
+        if key == "speed":
+            if rc:
+                return
+            try:
+                speed_check(out / "speed", target)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                print(f"SPEED-Bench validation failed: {exc}", flush=True)
+                return
 
 
 def audit(run: Path) -> Json:
@@ -438,26 +455,40 @@ def audit(run: Path) -> Json:
     target = plan(run / "reference.json")
     info = native(run, target)
     prepared = read(out / "prepared.json")
-    require(all(prepared[k] == v for k, v in target.items()), "preflight parameters differ")
+    require(
+        prepared["agentx_version"] == AGENTX_VERSION
+        and all(prepared[k] == v for k, v in target.items()),
+        "preflight parameters differ",
+    )
     require(
         sha(out / "QA_SHA256SUMS") == prepared["input_sha256"]["qa_manifest"],
         "Native input manifest differs from preflight",
     )
-    errors = []
-    for output_file, key in (
-        ("hf_home.tar.sha256", "data_manifest"),
-        ("runtime.tar.sha256", "eval_manifest"),
-    ):
-        manifest = out / "eval" / output_file
-        if not manifest.is_file() or sha(manifest) != prepared["input_sha256"][key]:
-            errors.append("missing or different " + key)
     require(str(info["slurm_job_id"]) == prepared["job_id"], "wrong preflight job")
     stages = read(out / "stages.json")
-    require(stages["speed"]["end_ns"] <= stages["eval"]["start_ns"], "overlapping gates")
+    speed_args = stages["speed"]["argv"]
+    require(
+        speed_args[7:8] == [str(target["draft_tokens"])] and speed_args[9:] == [target["curve"]],
+        "wrong SPEED-Bench depth or curve argument",
+    )
+    errors = []
+    if "eval" in stages:
+        require(stages["speed"]["end_ns"] <= stages["eval"]["start_ns"], "overlapping gates")
+        for output_file, key in (
+            ("hf_home.tar.sha256", "data_manifest"),
+            ("runtime.tar.sha256", "eval_manifest"),
+        ):
+            manifest = out / "eval" / output_file
+            if not manifest.is_file() or sha(manifest) != prepared["input_sha256"][key]:
+                errors.append("missing or different " + key)
     verdict = dict(**prepared, status="fail", mode="native")
     for key in ("speed", "eval"):
+        if key not in stages:
+            errors.append(f"{key} not started")
+            continue
         if stages[key]["returncode"] != 0:
             errors.append(f"{key} exit {stages[key]['returncode']}")
+            continue
         try:
             if key == "speed":
                 verdict["speed"] = speed_check(out / "speed", target)
@@ -465,7 +496,7 @@ def audit(run: Path) -> Json:
                 verdict.update(eval_check(out / "eval", target))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             errors.append(f"{key}: {exc}")
-    if "fleet" in target:
+    if "fleet" in target and "eval" in stages:
         try:
             workers = fleet_workers(run, target["fleet"])
             require(

@@ -43,5 +43,5 @@ exec env -i "${mask[@]}" HOME="$ax/home" TMPDIR="$ax/tmp" PATH="$ax/venv/bin:/us
     AIPERF_RUNTIME_DIR="$ax" AIPERF_DATASET_MMAP_CACHE_DIR="$ax/mmap" \
     SLURM_JOB_ID="$SLURM_JOB_ID" POINT="$POINT" MAIN="$MAIN" RUN="$RUN" RELEASE="$RELEASE" \
     BASE_URL="http://$HEAD:$PORT" SPEED_DATASET="$artifact_root/quality/speed/speedbench_coding.jsonl" \
-    EVAL_RUNTIME_DIR="$artifact_root/quality/eval-r1" EVAL_DATA_DIR="$artifact_root/quality/data" \
+    EVAL_GPQA_TIMEOUT_S=14400 EVAL_RUNTIME_DIR="$artifact_root/quality/eval-r1" EVAL_DATA_DIR="$artifact_root/quality/data" \
     "$ax/venv/bin/python" "$here/quality.py" "$1" "$RUN"
