@@ -126,10 +126,10 @@ expect:
   SGLANG_OPT_ERGO_EXPERT_BALANCE: Ergo expert balance on
   SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: Ergo expert balance on
   SGLANG_OPT_ERGO_GB_QKV_VECTOR_MAILBOX: Ergo GB300 target Wqkv vector mailbox on
-  SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE: Ergo MegaMoE tuned DeepGEMM header
-  SGLANG_OPT_ERGO_MEGA_MOE_DP: Ergo MegaMoE with attention DP
+  SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE: Ergo MegaMoE tuned DeepGEMM header c4ea982af9ea1ba18d04c474513edecbfde9aed8f008040b7f2c39735ece69dd
+  SGLANG_OPT_ERGO_MEGA_MOE_DP: Ergo MegaMoE wide-exact-v2 DeepGEMM header 533a298ab508047896d07849ee9c9f38158ee1e25762edf9d106464f206f76a6
   SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: Ergo MegaMoE fused gate dispatch loaded
-  SGLANG_OPT_ERGO_MOE_TUNE_ONCE: 'FlashInfer autotune: dead profiling pool handling on'
+  SGLANG_OPT_ERGO_MOE_TUNE_ONCE: 'FlashInfer autotune: profiling pool owner active'
   SGLANG_OPT_ERGO_OWNER_TAIL: Ergo owner tail bound
   SGLANG_OPT_ERGO_PE8_FRONT: Persistent experts front pass on
   SGLANG_OPT_ERGO_PREFILL_PEER_EMBED: Ergo prefill peer embedding on

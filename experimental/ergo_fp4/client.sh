@@ -3,7 +3,7 @@ set -eo pipefail
 umask 077
 source "$(dirname "$0")/check_env.sh"
 mode=$1
-check_env_vars mode R W RUN RELEASE HEAD POINT PORT SLURM_JOB_ID MODEL_DIR
+check_env_vars mode R W RUN RELEASE HEAD CLIENT POINT PORT SLURM_JOB_ID MODEL_DIR
 [[ $mode == stage || $mode == run || $mode == render ]]
 AX=$W/ax
 OUT=$RUN/client
@@ -41,7 +41,7 @@ clean=(env -i "HOME=$AX/home" "TMPDIR=$AX/tmp" "PATH=$AX/venv/bin:/usr/bin:/bin"
     "VIRTUAL_ENV=$AX/venv" "AX=$AX" "AIPERF_DATASET_MMAP_CACHE_DIR=$AX/mmap"
     "HF_HOME=$AX/hf" HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TZ=UTC LANG=C.UTF-8
     "MODEL_DIR=$MODEL_DIR" "POINT=$POINT" "RUN=$RUN" "RELEASE=$RELEASE" "HEAD=$HEAD" "PORT=$PORT" "SLURM_JOB_ID=$SLURM_JOB_ID")
-if [[ ${CLIENT:-$HEAD} != "$HEAD" ]]; then
+if [[ $CLIENT != "$HEAD" ]]; then
     clean+=(CUDA_VISIBLE_DEVICES=)
 fi
 for name in OPENAI_API_KEY EVAL_ENDPOINT_READY_TIMEOUT_SECONDS EVAL_MODEL_STABILIZATION_SECONDS \

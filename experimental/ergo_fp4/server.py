@@ -24,7 +24,27 @@ MODEL = "Amazon-FMR/Ergo"
 REVISION = "6c3135eb42c8ef2ae46eb693e1a503f57432ff26"
 DRAFT_REVISION = "dd6ea892381880c614a3b6167efb37ebd6dc781f"
 BONUS = "SGLANG_OPT_DSPARK_SIM_BONUS_FROM_ACCEPT_PROBS"
+STRICT_RUNTIME = "SGLANG_ENABLE_ERGO_STRICT_RUNTIME"
 NATIVE_LIMIT_KEYS = ("SGLANG_LOG_ERGO_NATIVE_LIMITS", "SGLANG_MAX_NEW_TOKENS_LIMIT")
+UNSET_AT_LAUNCH = {
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONOPTIMIZE",
+    "XDG_CACHE_HOME",
+    "TORCH_EXTENSIONS_DIR",
+    "SGLANG_CACHE_DIR",
+    "SGLANG_JIT_CACHE_DIR",
+    "TRITON_CACHE_DIR",
+    "CUDA_CACHE_PATH",
+    "CUTE_DSL_CACHE_DIR",
+    "SGLANG_OPT_DSA_INDEXER_FUSED_Q_PROJ_BUILD_DIR",
+    "SGLANG_DG_CACHE_DIR",
+    "DG_JIT_CACHE_DIR",
+    "SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE",
+    "SGLANG_DSPARK_USE_GREEDY_DRAFT",
+}
+KERNEL_KEYS = ("SGLANG_OPT_ERGO_MEGA_MOE_DP", "SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE")
 
 
 def simulation(env: Mapping[str, str]) -> dict[str, str]:
@@ -32,7 +52,8 @@ def simulation(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def launch_env(spec: Json, parent: Mapping[str, str]) -> dict[str, str]:
-    # Ignore ambient simulation settings, including the greedy opt-out.
+    require(STRICT_RUNTIME not in spec["env"], "recipe cannot override runtime policy")
+    # Ignore ambient simulation settings.
     result = dict(parent)
     for key in simulation(parent):
         del result[key]
@@ -40,6 +61,7 @@ def launch_env(spec: Json, parent: Mapping[str, str]) -> dict[str, str]:
     for key in NATIVE_LIMIT_KEYS:
         result.pop(key, None)
     result.update(spec["env"])
+    require(not UNSET_AT_LAUNCH.intersection(result), "unexpected Python, cache or draft override")
     return result
 
 
@@ -51,6 +73,10 @@ def require(ok: bool, message: str) -> None:
 def check_fingerprint(cfg: Json) -> None:
     recipe = cfg["official"]
     client = cfg["client_env"].copy()
+    # Both services share the timed recipe identity. Check the mode before normalizing it.
+    expected = "true" if cfg["ergo_mode"] == "native" else "false"
+    require(client["EVAL_ONLY"] == expected, "EVAL_ONLY and deployment mode disagree")
+    client["EVAL_ONLY"] = "false"
     fingerprint = client.pop("RECIPE_FINGERPRINT", None)
     canonical = json.dumps([recipe, client], sort_keys=True, separators=(",", ":"))
     require(
@@ -113,12 +139,19 @@ BUILD_KEYS = {
     "SGLANG_BUILD_COMMIT": "sglang",
     "SGL_NVIDIA_MEGA_COMMIT": "sgl-nvidia-mega",
 }
+BUILD_ENV = (*BUILD_KEYS, "VIRTUAL_ENV", STRICT_RUNTIME)
 
 
 def build_proof(run: Path, rank: int, revision: str) -> dict[str, str]:
     receipt = json.loads((run / f"build-{rank}.json").read_bytes())
     source = receipt["source"]
     require(source["InferenceX"] == revision, "wrong InferenceX revision")
+    expected_env = {} if source["baseline"] else {STRICT_RUNTIME: "1"}
+    require(receipt["runtime_env"] == expected_env, "wrong runtime policy")
+    require(
+        receipt["draft_options"] == {"fp8_nextn_moe": False, "greedy_draft": False},
+        "unexpected draft options",
+    )
     pins = {key: source[repo]["commit"] for key, repo in BUILD_KEYS.items()}
     require(
         all(re.fullmatch("[0-9a-f]{40}", pin) for pin in (*pins.values(), revision)),
@@ -126,10 +159,17 @@ def build_proof(run: Path, rank: int, revision: str) -> dict[str, str]:
     )
     imports = receipt["imports"]
     site = Path(imports["sglang"]).parents[1]
-    require(site.is_absolute() and site.name == "site", "invalid private site")
+    runtime = Path(receipt["venv"])
+    require(
+        runtime.is_absolute()
+        and ".." not in runtime.parts
+        and site == runtime / "lib/python3.12/site-packages",
+        "invalid serving venv",
+    )
     for name in (
         "sglang",
         "sgl_nvidia_mega",
+        *([] if source["baseline"] else ["deep_gemm"]),
         "sglang.srt.models.ergo",
         "sglang.srt.layers.moe.ergo_mega_moe",
     ):
@@ -138,23 +178,23 @@ def build_proof(run: Path, rank: int, revision: str) -> dict[str, str]:
             ".." not in relative.parts and relative.parts[0] == name.split(".")[0],
             "wrong import path",
         )
-    return {**pins, "site": str(site)}
+    return {**pins, "VIRTUAL_ENV": str(runtime), **expected_env}
 
 
-def deepgemm_proof(receipt: Json, overlay: Json | None) -> dict[str, str]:
-    """Environment a rank must launch with when its recipe selects a DeepGEMM overlay."""
-    if overlay is None:
-        require("deepgemm" not in receipt, "unexpected DeepGEMM overlay")
+def deepgemm_proof(receipt: Json, policy: Json | None, env: Json) -> dict[str, str]:
+    wide, tuned = (env.get(key, "0") for key in KERNEL_KEYS)
+    if wide == tuned == "0":
+        require(policy is None, "unused DeepGEMM policy")
         return {}
     require(
-        receipt.get("deepgemm") == {"name": overlay["name"], "files": overlay["files"]},
-        "DeepGEMM overlay mismatch",
+        (wide, tuned) in (("broadcast", "0"), ("0", "1")),
+        "conflicting DeepGEMM policies",
     )
-    site = Path(receipt["imports"]["sglang"]).parents[1]
-    return {
-        "PYTHONPATH": os.pathsep.join((str(site), str(site.parent / "dg"))),
-        "DG_JIT_CACHE_DIR": str(site.parent / "cache" / "deep_gemm"),
-    }
+    name = "wide-exact-v2" if wide == "broadcast" else "tp8-tuned"
+    digest = receipt["mega_check"]["policies"][name]
+    selected = {"name": name, "sha256": digest}
+    require(policy == (selected if wide == "broadcast" else None), "DeepGEMM policy mismatch")
+    return selected
 
 
 def native_limits(env: Mapping[str, str]) -> dict[str, str | None]:
@@ -176,32 +216,39 @@ def attest(spec: Json, pid: int) -> Json:
     env = {}
     builds = {}
     limits = {}
-    overlay = {}
+    kernel = {}
+    path_prefix = None
     for item in (proc / "environ").read_bytes().split(b"\0"):
         key, _, value = item.partition(b"=")
         name = os.fsdecode(key)
         if spec["mode"] == "native" and name in NATIVE_LIMIT_KEYS:
             require(name not in limits, "duplicate native limit control")
             limits[name] = value.decode()
-        if "deepgemm" in spec:
-            require(name != "SGLANG_DG_CACHE_DIR", "unexpected DeepGEMM cache override")
-            if name in spec["deepgemm"]:
-                overlay[name] = os.fsdecode(value)
+        require(name not in UNSET_AT_LAUNCH, f"unexpected child override {name}")
+        if name in KERNEL_KEYS:
+            kernel[name] = os.fsdecode(value)
         if "build" in spec:
-            if name in BUILD_KEYS:
+            if name in BUILD_ENV:
                 builds[name] = os.fsdecode(value)
-            elif name == "PYTHONPATH":
-                builds["site"] = os.fsdecode(value).split(os.pathsep, 1)[0]
+            elif name == "PATH":
+                path_prefix = os.fsdecode(value).split(os.pathsep, 1)[0]
         if key.startswith(b"SGLANG_SIMULATE_") or key == BONUS.encode():
             env[key.decode()] = value.decode()
     require(builds == spec.get("build", {}), "child import path or source commit mismatch")
+    if builds:
+        require(path_prefix == builds["VIRTUAL_ENV"] + "/bin", "wrong child interpreter")
     require(env == simulation(spec["env"]), "child simulation configuration mismatch")
     extra = {}
-    require(overlay == spec.get("deepgemm", {}), "child DeepGEMM environment mismatch")
-    if overlay:
-        extra["deepgemm"] = overlay
+    require(
+        kernel == {k: v for k, v in spec["env"].items() if k in KERNEL_KEYS},
+        "child DeepGEMM controls mismatch",
+    )
+    if "deepgemm" in spec:
+        extra["deepgemm"] = spec["deepgemm"]
     if spec["mode"] == "native":
-        require(native_limits(limits) == native_limits(spec["env"]), "native limit controls mismatch")
+        require(
+            native_limits(limits) == native_limits(spec["env"]), "native limit controls mismatch"
+        )
         extra["native_limits"] = native_limits(limits)
     return dict(
         pid=pid,
@@ -251,13 +298,14 @@ def verify(run: Path, mode: str) -> Json:
                 common_source = receipt["source"]
             require(receipt["source"] == common_source, "server ranks used different sources")
             require(started["build"] == proof == spec["build"], "rank build evidence mismatch")
-            overlay = deepgemm_proof(receipt, cfg["official"].get("ergo_deepgemm", {}).get("agg"))
+            policy = cfg["official"].get("ergo_deepgemm", {}).get("agg")
+            selected = deepgemm_proof(receipt, policy, spec["env"])
             require(
-                overlay == spec.get("deepgemm", {}) == started.get("deepgemm", {}),
+                selected == spec.get("deepgemm", {}) == started.get("deepgemm", {}),
                 "DeepGEMM launch evidence mismatch",
             )
             require(
-                all(spec["infrastructure"][k] == proof[k] for k in BUILD_KEYS),
+                all(spec["infrastructure"][k] == v for k, v in proof.items()),
                 "launch commit does not match build",
             )
         if mode == "native":
@@ -427,6 +475,7 @@ def gpu_check() -> None:
         "nvidia-cutlass-dsl",
         "sgl-kernel",
         "sgl-nvidia-mega",
+        "sgl-deep-gemm",
     ):
         try:
             versions[package] = importlib.metadata.version(package)
@@ -498,6 +547,9 @@ def capture(run: Path, spec: Json, head: str, port: int, stage: str) -> bool:
             "startup_time",
             "swa_kv_cache_dtype",
             "speculative_use_block_verification",
+            "speculative_use_rejection_sampling",
+            "speculative_draft_kv_cache_dtype",
+            "speculative_draft_model_quantization",
         )
     )
     for url in ("server_info", "get_server_info"):
@@ -716,9 +768,10 @@ def serve(opt: argparse.Namespace) -> None:
                 "wrong builder",
             )
             spec["build"] = build_proof(run, rank, cfg["infx_revision"])
-            overlay = deepgemm_proof(receipt, cfg["official"].get("ergo_deepgemm", {}).get("agg"))
-            if overlay:
-                spec["deepgemm"] = overlay
+            policy = cfg["official"].get("ergo_deepgemm", {}).get("agg")
+            selected = deepgemm_proof(receipt, policy, spec["env"])
+            if selected:
+                spec["deepgemm"] = selected
         inherited = sorted(
             k for k in env if k.startswith(("SGLANG_", "NCCL_")) and k not in spec["env"]
         )
@@ -735,9 +788,7 @@ def serve(opt: argparse.Namespace) -> None:
                     "HF_HUB_OFFLINE",
                     "HOME",
                     "TMPDIR",
-                    "XDG_CACHE_HOME",
-                    "SGLANG_BUILD_COMMIT",
-                    "SGL_NVIDIA_MEGA_COMMIT",
+                    *BUILD_ENV,
                     "CUDA_VERSION",
                     "CUDA_VISIBLE_DEVICES",
                 )

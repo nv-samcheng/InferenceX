@@ -3,7 +3,7 @@ set -eo pipefail
 umask 077
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 source "$here/../check_env.sh"
-check_env_vars R W RUN RELEASE HEAD POINT PORT MAIN SLURM_JOB_ID ERGO_MODE
+check_env_vars R W RUN RELEASE HEAD CLIENT POINT PORT MAIN SLURM_JOB_ID ERGO_MODE
 [[ $# == 1 && ( $1 == stage || $1 == run ) && $ERGO_MODE == native ]]
 ax="$W/ax"
 artifact_root=$(python3 -I -B - "$R" "$RUN/reference.json" <<'PYCLIENT'
@@ -21,6 +21,8 @@ if [[ $1 == stage ]]; then
     client_root="$artifact_root/client"
     mkdir "$ax" "$RUN/quality"
     mkdir "$ax"/{hf,ix,home,tmp,mmap,work}
+    (cd "$artifact_root/quality" && sha256sum --strict -c "$here/QA_SHA256SUMS")
+    cp "$here/QA_SHA256SUMS" "$RUN/quality/"
     (cd "$client_root" && sha256sum -c "$RELEASE/client.sha256")
     tar --no-same-owner -C "$ax" -xf "$client_root/runtime.tar"
     tar --no-same-owner -C "$ax/ix" -xzf "$RELEASE/infx-client.tar.gz"
@@ -32,7 +34,7 @@ if [[ $1 == stage ]]; then
 fi
 cd "$ax/work"
 mask=()
-if [[ ${CLIENT:-$HEAD} != "$HEAD" ]]; then
+if [[ $CLIENT != "$HEAD" ]]; then
     mask+=(CUDA_VISIBLE_DEVICES=)
 fi
 exec env -i "${mask[@]}" HOME="$ax/home" TMPDIR="$ax/tmp" PATH="$ax/venv/bin:/usr/bin:/bin" \

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import copy
+import functools
 import hashlib
 import json
 import re
@@ -10,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from build_server import POLICIES
 from infx.bench.agentic.replay import ReplayConfig, replay_argv
 from infx.results.agentic import _gpu_shape
 from infx.srt_slurm.synthetic_acceptance import SGLANG_VARIABLES, build_overrides
@@ -60,7 +63,7 @@ LOCKED_ENV = re.compile(
     r"SIMULATE|SIM_BONUS|DTYPE|ACCEPTANCE|PRECISION|REDUCTION_FP32|BF16Q_FP8KV|Q_BF16_STRICT|"
     r"MAX_NEW_TOKENS_LIMIT|QUANT|FP4_KV|NVFP4|BUILD_COMMIT|MEGA_COMMIT|ALLOW_OVERWRITE|"
     r"RAGGED_VERIFY|INT8|W4A4|XK_EXTEND|PREFILL_FUSE_FFN_OUT_NORMS|FP8_COMBINE|ADAPTIVE_SPEC|"
-    r"SPEC_ADAPTIVE|DG_CACHE_DIR"
+    r"SPEC_ADAPTIVE|DG_CACHE_DIR|ERGO_STRICT_RUNTIME|DSPARK_USE_GREEDY_DRAFT"
 )
 ARGS = {
     "chunked-prefill-size",
@@ -163,7 +166,9 @@ def reviewed() -> dict[str, dict[str, Any]]:
         for key in triggers:
             check(key in table["env"] or key in table["args"], f"unreviewed trigger {key}")
     for key in table["args"]:
-        check(key not in LOCKED_ARGS and not LOCKED_ARG_PATTERN.search(key), f"locked argument {key}")
+        check(
+            key not in LOCKED_ARGS and not LOCKED_ARG_PATTERN.search(key), f"locked argument {key}"
+        )
     for key in table["env"]:
         check(not LOCKED_ENV.search(key), f"locked environment key {key}")
     return table
@@ -188,19 +193,18 @@ def superseded(role: dict[str, Any]) -> set[str]:
     }
 
 
-def deepgemm_overlay(name: str, env: dict[str, str]) -> dict[str, Any]:
-    table = json.loads((HERE / "deepgemm/overlays.json").read_text())
-    check(name in table, f"unknown DeepGEMM overlay {name}")
-    entry = table[name]
+def deepgemm_policy(name: str, env: dict[str, str]) -> dict[str, str]:
     check(
-        all(env.get(k) == v for k, v in entry["requires"].items()),
-        f"DeepGEMM overlay {name} does not apply to this recipe",
+        name == "wide-exact-v2"
+        and env.get("SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M") == "19"
+        and env.get("SGLANG_OPT_ERGO_MEGA_MOE_DP") == "broadcast"
+        and env.get("SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE", "0") == "0",
+        f"Unsupported DeepGEMM selection {name}",
     )
-    diff = (HERE / f"deepgemm/{name}.patch").read_text()
-    return {"name": name, "files": entry["files"], "diff": diff}
+    return {"name": name, "sha256": POLICIES[name]}
 
 
-def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None:
+def check_combinations(role: dict[str, Any], policy: str | None = None) -> None:
     """Refuse combinations of opt-in runtime features that were not reviewed together."""
     args, env = role["args"], role["env"]
 
@@ -313,10 +317,10 @@ def check_combinations(role: dict[str, Any], overlay: str | None = None) -> None
         ),
         "split experts need row-sharded verify from at most 224 rows on two attention groups of eight",
     )
-    if overlay == "wide-ep-group":
+    if policy is not None:
         check(
             width == 8 and args["expert-parallel-size"] == tp and tp in (16, 32),
-            "wide-ep-group needs 16 or 32 ranks in attention groups of eight",
+            "wide-exact-v2 needs 16 or 32 ranks in attention groups of eight",
         )
 
 
@@ -459,13 +463,18 @@ def check_extensions(tp: int, role: dict[str, Any], patch: dict[str, str]) -> No
         check(env.get("SGLANG_OPT_SPEC_VERIFY_FAST_PROBS") == "1", "prebuild needs fast verify")
 
 
+@functools.lru_cache(maxsize=1)
+def master_entry(contents: bytes) -> dict[str, Any]:
+    return yaml.safe_load(contents)[MASTER_KEY]
+
+
 def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[str, Any]:
     match = POINT.fullmatch(point)
     if match is None:
         raise ValueError(point)
     tp, conc = map(int, match.groups())
     check(conc in GRID or not point.endswith("baseline"), "stock controls stay on the MI355X grid")
-    master = yaml.safe_load((ix / "configs/nvidia-master.yaml").read_text())[MASTER_KEY]
+    master = copy.deepcopy(master_entry((ix / "configs/nvidia-master.yaml").read_bytes()))
     rows = {
         f"tp{row['worker']['tp']}c{row['conc-list'][0]}": row
         for group in master["scenarios"]["agentic-coding"]
@@ -511,7 +520,7 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
     check_combinations(role, patch.get("deepgemm"))
     if "deepgemm" in patch:
         check(not point.endswith("baseline"), "stock controls use the image DeepGEMM")
-        cfg["ergo_deepgemm"] = {"agg": deepgemm_overlay(patch["deepgemm"], role["env"])}
+        cfg["ergo_deepgemm"] = {"agg": deepgemm_policy(patch["deepgemm"], role["env"])}
     env = dict(
         MODEL=master["model"],
         MODEL_PREFIX=master["model-prefix"],
@@ -596,6 +605,12 @@ def resolve(ix: Path, point: str, patch: dict[str, Any], revision: str) -> dict[
 def stock_role(ix: Path, template: str) -> tuple[str, dict[str, Any]]:
     config = resolve(ix, template, {"template": template}, "0" * 40)
     return template, config["official"]
+
+
+def for_mode(config: dict[str, Any], mode: str) -> dict[str, Any]:
+    check(mode in ("agentx", "native"), "unknown deployment mode")
+    client = dict(config["client_env"], EVAL_ONLY=str(mode == "native").lower())
+    return dict(config, ergo_mode=mode, client_env=client)
 
 
 def resolve_point(ix: Path, point: str, revision: str) -> dict[str, Any]:

@@ -148,13 +148,15 @@ def admit(rules: Json, name: str, family: str, key: str, value: Any, settings: J
         raise ValueError(f"{name}: {key}={value}: {'; '.join(reasons)}")
 
 
-def check_role(rules: Json, name: str, family: str, template: Json, role: Json, overlay=None):
+def check_role(
+    rules: Json, name: str, family: str, template: Json, role: Json, policy: str | None = None
+) -> None:
     free = rules["free"]
     pattern = re.compile(free["pattern"])
     settings = {**role["args"], **role["env"]}
     changed = differences(template, role)
-    if overlay is not None:
-        changed["deepgemm"] = settings["deepgemm"] = overlay
+    if policy is not None:
+        changed["deepgemm"] = settings["deepgemm"] = policy
     for key, value in changed.items():
         if (
             key in free["settings"]
@@ -194,7 +196,7 @@ def check_point(config: Json, templates: dict[str, tuple[str, Json]]) -> None:
     """`templates` maps each role to its template name and unmodified configuration."""
     rules = table()
     official = config["official"]
-    overlays = official.get("ergo_deepgemm") or {}
+    policies = official.get("ergo_deepgemm") or {}
     seen = set()
     for name, role in official["roles"].items():
         template, stock = templates[name]
@@ -205,10 +207,10 @@ def check_point(config: Json, templates: dict[str, tuple[str, Json]]) -> None:
         shared = official.get("environment") or {}
         if shared != (stock.get("environment") or {}):
             raise ValueError(f"{name}: the shared environment differs from template {template}")
-        overlay = overlays.get(name, {}).get("name")
-        check_role(rules, name, family, stock["roles"]["agg"], role, overlay)
+        policy = policies.get(name, {}).get("name")
+        check_role(rules, name, family, stock["roles"]["agg"], role, policy)
         variant = (official.get("ergo_fleet") or {}).get("variant")
         if variant:
-            check_role(rules, name, family, stock["roles"]["agg"], variant, overlay)
+            check_role(rules, name, family, stock["roles"]["agg"], variant, policy)
     if len(seen) > 1:
         raise ValueError("all roles must use one template family")

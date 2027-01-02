@@ -3,12 +3,13 @@
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
-from server import attest, launch_env
+from server import STRICT_RUNTIME, attest, launch_env
 
 
 class AttestTest(unittest.TestCase):
-    def observe(self, mode, count, expected, override):
+    def observe(self, mode, count, expected, override, *, build=None):
         argv = [sys.executable, "-IBc", "import sys; sys.stdin.buffer.read(1)"]
         parent = {
             "CUDA_VISIBLE_DEVICES": "2,3,0,1",
@@ -24,6 +25,9 @@ class AttestTest(unittest.TestCase):
             "argv": argv,
             "config_sha256": "mock",
         }
+        if build is not None:
+            spec["build"] = build
+            parent.update(build, PATH=build["VIRTUAL_ENV"] + "/bin")
         env = launch_env(spec, parent)
         self.assertEqual(env["CUDA_VISIBLE_DEVICES"], parent["CUDA_VISIBLE_DEVICES"])
         for k, v in override.items():
@@ -39,6 +43,18 @@ class AttestTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertNotIn("dummy", str(receipt))
         return receipt
+
+    def test_child_runtime_policy(self):
+        stock = {"VIRTUAL_ENV": str(Path(sys.executable).parents[1])}
+        optimized = {**stock, STRICT_RUNTIME: "1"}
+        for build, wrong in ((stock, "1"), (optimized, None), (optimized, "0")):
+            with self.subTest(build=build, wrong=wrong):
+                with self.assertRaisesRegex(ValueError, "child import path"):
+                    self.observe("native", 4, {}, {STRICT_RUNTIME: wrong}, build=build)
+        receipt = self.observe("agentx", 4, {}, {}, build=optimized)
+        self.assertEqual(receipt["build"], optimized)
+        with self.assertRaisesRegex(ValueError, "recipe cannot override"):
+            launch_env({"env": {STRICT_RUNTIME: "0"}}, optimized)
 
     def test_native_limits(self):
         flag = "SGLANG_LOG_ERGO_NATIVE_LIMITS"
@@ -64,3 +80,16 @@ class AttestTest(unittest.TestCase):
             receipt = self.observe("agentx", count, {**sim, **both}, {})
             self.assertEqual(receipt["simulation"], sim)
             self.assertNotIn("native_limits", receipt)
+
+    def test_no_child_cache_or_import_overrides(self):
+        for key in ("DG_JIT_CACHE_DIR", "TRITON_CACHE_DIR", "PYTHONPATH"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "child override"):
+                self.observe("native", 4, {}, {key: "/tmp"})
+
+    def test_draft_controls(self):
+        for key in ("SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE", "SGLANG_DSPARK_USE_GREEDY_DRAFT"):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "draft override"):
+                    launch_env({"env": {}}, {key: "1"})
+                with self.assertRaisesRegex(ValueError, "child override"):
+                    self.observe("native", 4, {}, {key: "1"})

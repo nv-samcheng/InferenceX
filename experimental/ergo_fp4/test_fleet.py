@@ -2,15 +2,16 @@
 
 import copy
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import client
 import fleet_render
 import fleet_server
 import qualify
+import render
 import server
 import yaml
 
@@ -120,7 +121,7 @@ class RenderTest(unittest.TestCase):
         env = cfg["client_env"]
         self.assertEqual((cfg["physical_gpus"], env["PREFILL_NUM_WORKERS"]), (24, "3"))
         self.assertEqual(env["DECODE_NUM_WORKERS"], "0")
-        self.assertEqual(env["KV_OFFLOAD_DRAM_SIZE"], "2400GB")
+        self.assertEqual(env["KV_OFFLOAD_DRAM_SIZE"], "2506GB")
         self.assertIn("default.py", cfg["official"]["ergo_fleet"]["router"]["sha256"])
         other = copy.deepcopy(POOL)
         other["router"]["params"]["cap"] = 3
@@ -128,6 +129,15 @@ class RenderTest(unittest.TestCase):
             env["RECIPE_FINGERPRINT"],
             resolve(other)["client_env"]["RECIPE_FINGERPRINT"],
         )
+
+    def test_store_only_units(self):
+        pool = copy.deepcopy(POOL)
+        pool["roles"]["agg"]["args"].update(
+            {"enable-hierarchical-cache": False, "hicache-size": None}
+        )
+        cfg = resolve(pool)
+        self.assertEqual(cfg["client_env"]["KV_OFFLOAD_DRAM_SIZE"], "1440GiB")
+        self.assertEqual(cfg["official"]["benchmark"]["env"]["KV_OFFLOAD_DRAM_SIZE"], "1440GiB")
 
     def test_variant(self):
         cfg = resolve(MIXED)
@@ -137,7 +147,9 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(len(fleet_server.router_argv(resolve(POOL), {})), 7)
         hosts = [f"h{i}" for i in range(cfg["nodes"])]
         layout = fleet_server.place(cfg, hosts, [f"10.0.0.{i + 1}" for i in range(cfg["nodes"])])
-        specs = [fleet_server.launch(cfg, "s", layout, r, "/m", "/d", "agentx") for r in (0, 2, 4, 5)]
+        specs = [
+            fleet_server.launch(cfg, "s", layout, r, "/m", "/d", "agentx") for r in (0, 2, 4, 5)
+        ]
         self.assertEqual(
             [fleet_server.flag(s["argv"], "max-running-requests") for s in specs],
             ["1", "1", "4", "4"],
@@ -182,7 +194,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(cfg["physical_gpus"], 24)
         self.assertEqual(cfg["client_env"]["DECODE_DP_ATTN"], "true")
         self.assertIn("decode TP16 DP2 EP16", cfg["layout_label"])
-        cfg["ergo_mode"] = "native"
+        cfg = render.for_mode(cfg, "native")
         with tempfile.TemporaryDirectory() as tmp:
             target = quality.plan(put(Path(tmp) / "r.json", cfg))
         self.assertEqual((target["tp"], target["fleet"]["decode"]["tp"]), (8, 16))
@@ -273,11 +285,8 @@ class RenderTest(unittest.TestCase):
 
 class DeployTest(Scratch):
     def deploy(self, patch, mode, job):
-        cfg = resolve(patch)
-        cfg.update(
-            ergo_mode=mode,
-            key=cfg["key"] + ("final" if mode == "agentx" else "quality"),
-        )
+        cfg = render.for_mode(resolve(patch), mode)
+        cfg["key"] += "final" if mode == "agentx" else "quality"
         run = self.dir / mode
         sha = fleet_server.digest(put(run / "reference.json", cfg))
         hosts = [f"h{job}-{i}" for i in range(cfg["nodes"])]
@@ -285,9 +294,14 @@ class DeployTest(Scratch):
         (run / "nodes.txt").write_text("\n".join(hosts) + "\n")
         layout = {"hosts": hosts, **fleet_server.place(cfg, hosts, ips)}
         put(run / "layout.json", layout)
-        site = "/w/build/site"
+        venv = "/w/engine/venv"
+        site = f"{venv}/lib/python3.12/site-packages"
         build = dict(
+            venv=venv,
+            runtime_env={"SGLANG_ENABLE_ERGO_STRICT_RUNTIME": "1"},
+            draft_options={"fp8_nextn_moe": False, "greedy_draft": False},
             source={
+                "baseline": False,
                 "InferenceX": REV,
                 "sglang": {"commit": "1" * 40},
                 "sgl-nvidia-mega": {"commit": "2" * 40},
@@ -297,12 +311,14 @@ class DeployTest(Scratch):
                 for m in (
                     "sglang",
                     "sgl_nvidia_mega",
+                    "deep_gemm",
                     "sglang.srt.models.ergo",
                     "sglang.srt.layers.moe.ergo_mega_moe",
                 )
             },
             package_files={
-                p: {"files": 1, "sha256": "3" * 64} for p in ("sglang", "sgl_nvidia_mega")
+                p: {"files": 1, "sha256": "3" * 64}
+                for p in ("sglang", "sgl_nvidia_mega", "deep_gemm")
             },
             **dict.fromkeys(
                 (
@@ -370,7 +386,8 @@ class DeployTest(Scratch):
             run / "router.json",
             dict(
                 argv=fleet_server.router_argv(cfg, layout),
-                sha256=plan.get("sha256", {"sgl-router": "r"}),
+                version=fleet_server.SGL_ROUTER_VERSION if plan["kind"] == "sgl-router" else REV,
+                sha256=plan.get("sha256", {"sgl-router": fleet_server.SGL_ROUTER_SHA256}),
                 pid=8,
                 hostname=hosts[0],
                 slurm_job_id=job,
@@ -396,14 +413,12 @@ class DeployTest(Scratch):
                 fleet_server.verify(native, "native")
 
     def test_client(self):
-        with mock.patch.dict(os.environ, MODEL_DIR="/m"):
-            import client
         for patch in (PD, POOL, MIXED):
             cfg, run, layout = self.deploy(patch, "agentx", "1")
             _, env, argv = client.plan_for(
                 cfg["key"],
                 cfg,
-                {"ENABLE_AGENTX_POWER": "1"},
+                {"ENABLE_AGENTX_POWER": "1", "MODEL_DIR": "/m"},
                 run / "client",
                 "h1-0",
                 "8000",
@@ -411,6 +426,8 @@ class DeployTest(Scratch):
                 layout,
             )
             self.assertIn("http://h1-0:8000", " ".join(argv))
+            self.assertEqual(qualify.option(argv, "--benchmark-duration"), "3600")
+            self.assertEqual(qualify.option(argv, "--benchmark-grace-period"), "600")
             for w in layout["workers"]:
                 self.assertIn(f"http://{w['head_ip']}:30000/metrics", argv)
             self.assertEqual(env["INFERENCEX_WORKER_MEMORY_MIB"], str(6 * 920000))
@@ -524,9 +541,14 @@ class DeployTest(Scratch):
             ):
                 (ev / f).write_text(k)
             prepared = json.loads((out / "prepared.json").read_text())
+            inputs = out / "QA_SHA256SUMS"
+            inputs.write_text(
+                f"{quality.sha(ev / 'runtime.tar.sha256')}  ./eval-r1/runtime.tar.sha256\n"
+            )
             prepared["input_sha256"] = {
                 "data_manifest": quality.sha(ev / "hf_home.tar.sha256"),
                 "eval_manifest": quality.sha(ev / "runtime.tar.sha256"),
+                "qa_manifest": quality.sha(inputs),
             }
             put(out / "prepared.json", prepared)
             router = "http://h2-0:8000"
@@ -550,6 +572,9 @@ class DeployTest(Scratch):
             last = list(urls)[-1]
             put(out / "eval_after.json", {**after, last: before[last]})
             self.assertIn("missed a worker", quality.audit(run)["errors"][0])
+            inputs.write_text("different inputs\n")
+            with self.assertRaisesRegex(ValueError, "manifest differs"):
+                quality.audit(run)
             with self.assertRaisesRegex(ValueError, "reset"):
                 quality.served(after, before, urls)
             with self.assertRaisesRegex(ValueError, "scrape"):

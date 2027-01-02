@@ -1,5 +1,4 @@
 # Settings by which a deployable recipe may differ from its official template.
-# exact.py refuses every other difference. DeepGEMM overlays use the key `deepgemm`.
 
 # Templates in one family compute identically.
 families:
@@ -456,7 +455,7 @@ exact:
     max_rows: 2040
     requires:
       deepgemm: wide-exact-v2
-    evidence: Companion setting of the wide expert-parallel DeepGEMM overlay, covered by the same comparison.
+    evidence: Companion setting of the wide expert-parallel DeepGEMM policy, covered by the same comparison.
   - values: ['64']
     families: [tp8-megamoe]
     roles: [decode]
@@ -464,7 +463,7 @@ exact:
     max_rows: 2040
     requires:
       deepgemm: wide-exact-v2
-    evidence: Companion setting of the wide expert-parallel DeepGEMM overlay, covered by the same comparison.
+    evidence: Companion setting of the wide expert-parallel DeepGEMM policy, covered by the same comparison.
   SGLANG_OPT_ERGO_WO_OWNER_MIN_ROWS:
     values: ['24', '32', '40', '48', '56', '64']
     families: [tp8-megamoe]
@@ -692,7 +691,7 @@ exact:
     values: ['1']
     families: [tp8-flashinfer]
     max_rows: 128
-    evidence: Keeps the outcome of the stock search. Once the shared profiling pool fails, no later candidate succeeds (0 of 24,483 per rank in fully profiled calls), so the affected buckets serve the same fallback tactic. Starts from an empty store and always probes the first candidate of each bucket.
+    evidence: Keeps the graph owning the profiling pool alive during FlashInfer autotuning. Check the selected tactics and their numerical outputs independently; preserving the pool does not guarantee identical tactic selection.
   SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO:
     pattern: (0\.\d*[1-9]\d*|1(\.0*)?)
     families: [tp8-megamoe, tp4-megamoe]

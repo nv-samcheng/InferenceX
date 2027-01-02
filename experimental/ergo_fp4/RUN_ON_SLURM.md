@@ -16,7 +16,8 @@ Keep private site settings, receipts, job logs and data outside the repositories
 | Variable | Value |
 | --- | --- |
 | `IX`, `RECIPE`, `IX_SHA` | Clean InferenceX checkout, `$IX/experimental/ergo_fp4` and its full commit ID |
-| `R` | Shared directory owned by the job user. Include `images/base.sqsh`, `images/base.sha256`, `integration/$IX_SHA/{client,inputs,quality}` and `scripts/$GEN`. |
+| `R` | Shared directory owned by the job user. Include `images/base.sqsh`, `images/base.sha256`, `integration/$IX_SHA/{server,client,inputs,quality}` and `scripts/$GEN`. |
+| `PACK_ROOT` | Local packing root containing `scripts/$GEN` and build receipts. Set `PACK_ROOT=$R` if both hosts share storage. |
 | `POINT_BASE`, `GEN` | Exact key in [points.yaml](points.yaml) or [fleet.yaml](fleet.yaml) and generation such as `g1` |
 | `MAIN` | Read-only `Amazon-FMR/Ergo` snapshot `6c3135eb42c8ef2ae46eb693e1a503f57432ff26` |
 | `DRAFT` | Read-only `Amazon-FMR/Ergo-dspark` snapshot `dd6ea892381880c614a3b6167efb37ebd6dc781f` |
@@ -38,12 +39,20 @@ Compare these settings across jobs before attributing a difference to a source c
 The placement checks below assume OCI-JHB host naming, a single NVL72 block and a
 batch allocation of 1.5 to 4 hours under normal QoS, or up to 2 hours under short QoS.
 Choose a limit that covers startup, warmup and the full run. A job that reaches its limit fails.
-Set `QOS=short` and `TIME_LIMIT=02:00:00` for a short allocation. `EXCLUDE` optionally lists hosts
-to avoid. These settings affect placement only.
+After readiness the controller requires at least `5200 + 5 * clients` seconds
+for timed jobs, including client startup, warmup, 3,600 s send, up to 600 s
+drain, scoring and shutdown. Native requires at least 3,000 seconds. Reserve
+another 120 seconds for Slurm's early TERM signal. These are admission
+checks, not substitutes for an adequate startup margin.
+For example, use `QOS=normal` with `TIME_LIMIT=03:00:00` for timed runs,
+or `TIME_LIMIT=01:45:00` for Native. The short QoS limit of two hours
+cannot fit C380's 7,100 seconds plus the early signal, even before startup.
+`EXCLUDE` optionally lists hosts to avoid.
 
 ## Seal the two releases
 
-Use the same private root and generation supplied to `prepare_release.py`. This block extracts the
+Use the same `PACK_ROOT` and generation supplied to `prepare_release.py`. Always set `R`
+to the absolute path on the cluster, even on a separate packing host. This block extracts the
 two command listings below verbatim and records the site inputs in each release. Use a fresh release
 directory for each generation. Verify the original manifest before adding site files and keep the
 new manifest digest with the submission record. If a separate packing host transfers the release,
@@ -53,16 +62,15 @@ verify the manifest digest supplied by that host before unpacking or editing.
 set -eo pipefail
 umask 077
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
-check_env_vars IX RECIPE IX_SHA POINT_BASE GEN
+check_env_vars IX RECIPE IX_SHA PACK_ROOT POINT_BASE GEN
 test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
 test -z "$(git -C "$IX" status --porcelain)"
 site_vars=(R MAIN DRAFT JOB_PREFIX EXPECTED_ACCOUNT EXPECTED_CLUSTER EXPECTED_USER
            EXPECTED_SQSH_SHA MAIN_RECEIPT_SHA DRAFT_RECEIPT_SHA LEASE_PREFIX)
 check_env_vars "${site_vars[@]}"
-mkdir -p "$R/logs" "$R/runs"
 for key in "${POINT_BASE}final" "${POINT_BASE}quality"; do
     (
-        cd "$R/scripts/$GEN/$key"
+        cd "$PACK_ROOT/scripts/$GEN/$key"
         sha256sum --quiet -c SHA256SUMS
         test -z "$(find . -type l -print -quit)"
         python3 -I -B - "$RECIPE/RUN_ON_SLURM.md" "$key" "$IX_SHA" <<'PY'
@@ -94,45 +102,73 @@ PY
 done
 ```
 
+On the cluster create the log and evidence directories with `mkdir -p "$R/logs" "$R/runs"`.
+If storage is separate, transfer the sealed trees to `$R/scripts/$GEN/` without changing
+their contents. Verify the recorded digests and `sha256sum --strict -c SHA256SUMS`
+in both cluster directories before submission. Check the Native inputs against the
+sealed manifest before requesting GPUs:
+
+```bash
+set -eo pipefail
+source "$R/scripts/$GEN/${POINT_BASE}quality/check_env.sh"
+check_env_vars R GEN POINT_BASE IX_SHA
+(cd "$R/integration/$IX_SHA/quality" &&
+    sha256sum --strict -c "$R/scripts/$GEN/${POINT_BASE}quality/quality/QA_SHA256SUMS")
+```
+
 ## Submit one attempt
 
-Choose `POINT` as `${POINT_BASE}final` for AgentX or `${POINT_BASE}quality` for native.
-Supply its recorded digest as `PIN`. Each attempt requests exactly `nodes` hosts in one segment.
-The leading hosts run SGLang with four GPUs each, including the draft. Single-worker points
-use one or two hosts. [Fleet points](FLEET.md) use as many as their workers need. A dedicated
-CPU client, where requested by the recipe, runs on one additional host. Keep both allocated and
-serving GPU counts. Divide throughput by all GPUs participating in inference.
-When `CLIENT` differs from `HEAD`, the timed and native client wrappers set
-`CUDA_VISIBLE_DEVICES=` in their clean environments. Verify the empty value in
-`client/metadata.json` under `env` for dedicated AgentX clients. Colocated clients
-and SGLang retain their existing device visibility.
+Set `POINT` to `${POINT_BASE}final` for timed AgentX or `${POINT_BASE}quality`
+for the separate Native service. Set `PIN` to its sealed manifest digest, not
+the digest before adding the site files. Use explicit `QOS` and `TIME_LIMIT`
+(`HH:MM:SS`); `EXCLUDE` is optional. Each request reserves the rendered node
+count in one NVL72 segment, including a dedicated client if configured.
+Such a client has `CUDA_VISIBLE_DEVICES=` and contributes no inference GPUs.
+Check that value in `client/metadata.json` and divide by **all** serving GPUs.
 
-Run once for each mode on the submission host. Where a site lease manager is required, pass the
-same `sbatch` arguments through that manager with the recorded job name and lease comment.
-Use the site's authorized submission mechanism. Do not submit both ways.
-Keep `exec` in `--wrap` so a batch-shell TERM reaches the process with the cleanup trap.
-Preserve `events.log`, `cleanup.log` and `exit` for every attempt. A forced interruption
-can leave scratch data behind. Check job-specific cleanup before reusing the hosts.
+Use the pinned InferenceX Python 3.12 environment. `SEALED` is the local
+directory containing `SHA256SUMS`, for example `$R/scripts/$GEN/$POINT` on
+the cluster or an identical copy on the packing host. The deployment must
+already be present at the shared location recorded in `site.sh`. The plan
+verifies the local manifest and prints the job name and exact Slurm arguments
+without requesting resources. Review it before submitting.
 
 ```bash
 set -eo pipefail
 umask 077
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
-check_env_vars R POINT GEN PIN EXPECTED_ACCOUNT JOB_PREFIX
-release="$R/scripts/$GEN/$POINT"
-[[ $POINT =~ ^(tp[48]|fleet)c[1-9][0-9]*[a-z]*(final|quality)$ && $GEN =~ ^g[1-9][0-9]*$ ]]
-[[ $R =~ ^/[a-zA-Z0-9_./-]+$ && $PIN =~ ^[0-9a-f]{64}$ ]]
-(cd "$release" && printf '%s  SHA256SUMS\n' "$PIN" | sha256sum -c - && sha256sum --quiet -c SHA256SUMS)
-N=$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["nodes"])' \
-    "$release/reference/$POINT.json")
-[[ $N =~ ^[1-9][0-9]?$ ]] && (( N <= 18 ))
-sbatch --account="$EXPECTED_ACCOUNT" --partition=batch --qos="${QOS:-normal}" \
-    --job-name="$JOB_PREFIX-$POINT-$GEN" --nodes="$N" --segment="$N" \
-    --ntasks-per-node=1 --gres=gpu:4 --mem=0 --time="${TIME_LIMIT:-04:00:00}" --no-requeue \
-    --signal=B:TERM@120 --chdir="$R" --output="$R/logs/$POINT-$GEN-%j.log" \
-    ${EXCLUDE:+--exclude="$EXCLUDE"} \
-    --wrap="exec bash $release/batch.sh $POINT $GEN $PIN"
+check_env_vars IX IX_SHA SEALED POINT GEN PIN QOS TIME_LIMIT LEASE_PREFIX
+test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
+test -z "$(git -C "$IX" status --porcelain)"
+test "$(basename "$SEALED")" = "$POINT"
+test "$(basename "$(dirname "$SEALED")")" = "$GEN"
+cd "$IX/inferencex-e2e"
+launch=(python -B -m infx.launch submit-ergo "$SEALED" --pin "$PIN" --qos "$QOS" --time-limit "$TIME_LIMIT")
+if [[ -n $EXCLUDE ]]; then launch+=(--exclude "$EXCLUDE"); fi
+"${launch[@]}" --plan
 ```
+
+Run one submission per generation. At a leased site, supply the site's
+Python lease manager, login host, job owner and unique durable lease path.
+The manager receives `--job-name`, `--partition` and `--submit-argv-json`
+and supplies the scheduler name and lease comment. Preserve the same lease
+through any interruption; a pending job is already submitted. At a site with
+`LEASE_PREFIX=none`, run directly on the submission host.
+
+```bash
+if [[ $LEASE_PREFIX == none ]]; then
+    "${launch[@]}" --submit
+else
+    check_env_vars LEASE_HELPER FRONTEND EXPECTED_USER LEASE_FILE
+    "${launch[@]}" --lease python3 -IB "$LEASE_HELPER" --frontend "$FRONTEND" \
+        --owner "$EXPECTED_USER" --lease-file "$LEASE_FILE"
+fi
+```
+
+Submission success is not a benchmark verdict. Keep the receipt, verify
+the terminal job state and queue removal, and preserve `events.log`,
+`cleanup.log` and `exit` for each attempt. Verify job-specific scratch
+cleanup before reusing the hosts.
 
 The batch script probes all allocated hosts, including a separate CPU client if present.
 It selects the first writable node-local directory available on every host. It tests
@@ -142,14 +178,15 @@ eligible paths by rank in `raid.log` and the chosen job directory in `scratch.tx
 Record this choice for both arms of a controlled comparison. If there is no common
 directory the job stops before staging.
 
-On each serving node [server.sh](server.sh) builds and installs both wheels offline in fresh
-scratch before starting the server. The client runs directly on the host. The job records the
+Each serving node stages the verified server archive in fresh scratch.
+[server.sh](server.sh) verifies imports and package bytes before launching SGLang.
+The client runs directly on the host. The job records the
 `srun` arguments in `commands.sh` and the timed client records its exact invocation in
 `client/conc_<C>/benchmark_command.txt`. Check the [results](#check-the-run) after both jobs.
 
 
-Use a fresh scratch directory for every launch. The server sets `XDG_CACHE_HOME` to
-`$W/engine/cache` and the wheel build sets `SGLANG_CACHE_DIR` to `$W/engine/build/cache`.
+Use a fresh scratch directory for every launch. Verification and serving get separate
+private `HOME` and `TMPDIR` directories. Compiler cache locations are framework defaults.
 Preserve the build receipts and server logs in `RUN`. A wheel hash identifies the
 packaged code. To attribute a change to a generated kernel, capture the generated
 code and compiler details separately in a diagnostic job before scratch cleanup.
@@ -212,24 +249,32 @@ else:
 if (cfg["key"] != point or type(gpus) is not int or gpus != width or gpus % 4
         or type(extra) is not bool or cfg["nodes"] != gpus//4 + extra or hosts != gpus//4):
     raise ValueError("configuration and physical GPU count disagree")
-if cfg["ergo_build"] != 1 or not Path("build_server.py").is_file():
-    raise ValueError("source build required")
+if cfg["ergo_build"] != 1 or not all(Path(f).is_file() for f in ("build_server.py", "server.sha256")):
+    raise ValueError("a prebuilt server is required")
 source = json.loads(Path("server-source/manifest.json").read_text())
 if source["InferenceX"] != cfg["infx_revision"]:
     raise ValueError("InferenceX revision mismatch")
 if cfg["client_env"]["DURATION"] != "3600" or cfg["client_env"]["AIPERF_EXPERIMENTAL_FAST"] != "0":
     raise ValueError("expected a full AgentX window")
+if cfg["client_env"]["EVAL_ONLY"] != str(cfg["ergo_mode"] == "native").lower():
+    raise ValueError("wrong EVAL_ONLY")
+if fleet and cfg["client_env"]["AIPERF_BENCHMARK_GRACE_PERIOD"] != "600":
+    raise ValueError("unexpected AgentX drain grace")
 if not point.endswith({"agentx": "final", "native": "quality"}[cfg["ergo_mode"]]):
     raise ValueError("point and mode disagree")
-print(cfg["nodes"], gpus//4, cfg["ergo_mode"], cfg["ergo_build"], port)
+plan = json.loads(Path("launch-plan.json").read_text())
+minimum = plan["minimum_seconds_after_ready"]
+if plan["mode"] != cfg["ergo_mode"] or type(minimum) is not int or minimum <= 0:
+    raise ValueError("invalid deployment budget")
+print(cfg["nodes"], gpus//4, cfg["ergo_mode"], cfg["ergo_build"], port, minimum)
 PY
 )
-read -r N SERVERS ERGO_MODE ERGO_BUILD PORT <<<"$layout_args"
+read -r N SERVERS ERGO_MODE ERGO_BUILD PORT required_seconds <<<"$layout_args"
 export SERVERS ERGO_MODE ERGO_BUILD PORT
 [[ $SLURM_JOB_NUM_NODES == "$N" && $SLURM_JOB_END_TIME =~ ^[0-9]+$ ]]
 case "$ERGO_MODE" in
-    agentx) client_script="$RELEASE/client.sh"; required_seconds=3900;;
-    native) client_script="$RELEASE/quality/client_quality.sh"; required_seconds=3000;;
+    agentx) client_script="$RELEASE/client.sh";;
+    native) client_script="$RELEASE/quality/client_quality.sh";;
     *) exit 2;;
 esac
 [[ -f $client_script && -f $RELEASE/server.sh && -f $RELEASE/stage.sh ]]
@@ -403,11 +448,7 @@ while [[ ! -e $RUN/server.ready ]]; do
 done
 event server_ready
 server_alive || exit 23
-if [[ $ERGO_MODE == agentx && $POINT =~ ^(tp[48]|fleet)c([0-9]+) ]]; then
-    # Warmup grows with the client count.
-    required_seconds=$(( required_seconds + 5 * BASH_REMATCH[2] ))
-fi
-if (( SLURM_JOB_END_TIME-$(date +%s) < required_seconds )); then event insufficient_time; exit 24; fi
+if (( SLURM_JOB_END_TIME-$(date +%s)-120 < required_seconds )); then event insufficient_time; exit 24; fi
 record_cmd "${client[@]}" bash "$client_script" run
 event client_start
 "${client[@]}" bash "$client_script" run >"$RUN/client-run.log" 2>&1 &
@@ -435,7 +476,7 @@ umask 077
 export TZ=UTC
 source "$(dirname -- "$0")/check_env.sh"
 check_env_vars SLURM_JOB_ID SLURM_JOB_NAME SLURM_PROCID EXPECTED_USER JOB_PREFIX POINT GEN R W \
-    RUN MAIN DRAFT SERVERS EXPECTED_SQSH_SHA MAIN_RECEIPT_SHA DRAFT_RECEIPT_SHA
+    RUN RELEASE MAIN DRAFT SERVERS EXPECTED_SQSH_SHA MAIN_RECEIPT_SHA DRAFT_RECEIPT_SHA
 job=$SLURM_JOB_ID
 rank=$SLURM_PROCID
 host=$(hostname -s)
@@ -475,7 +516,7 @@ PY
     [[ $(realpath -e "${W%/*}") == "${W%/*}" ]]
     mkdir -m700 "$W"
     printf '%s' "$job" >"$W/.owner"
-    mkdir -m700 "$W"/{hf_engine,work,tmp,cache}
+    mkdir -m700 "$W"/{hf_engine,work,tmp}
     df -h "$W"
     date -u +%FT%TZ
     ;;
@@ -503,6 +544,16 @@ image)
     chmod 0400 base.sqsh
     sha256sum base.sqsh | tee "$RUN/image-$rank.sha256"
     [[ $(cat "$RUN/image-$rank.sha256") == "$pin  base.sqsh" ]]
+    revision=$(python3 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))["infx_revision"])' "$RUN/reference.json")
+    [[ $revision =~ ^[0-9a-f]{40}$ ]]
+    server=server
+    if [[ $POINT == *baselinefinal || $POINT == *baselinequality ]]; then server=server-stock; fi
+    cp -- "$R/integration/$revision/$server/server.tar" server.tar
+    sha256sum --strict -c "$RELEASE/server.sha256"
+    cp "$RELEASE/server.sha256" "$RUN/server-$rank.sha256"
+    mkdir engine
+    tar --no-same-owner -xf server.tar -C engine
+    cmp "$RELEASE/build.json" engine/build.json
     date -u +%FT%TZ
     ;;
 clean)
@@ -534,6 +585,16 @@ Require successful Slurm accounting and a clean exit from both controllers and b
 Keep `layout.json`, `build-*.json`, `server-rank*.json`, `server-mode.json` and `reference.json`
 for each job. Compare the three revisions, archive and package hashes, model snapshots,
 parallelism, client concurrency, precision and engine settings across both runs.
+For optimized fleets check `Ergo DSpark precision: ` JSON in `server.log`
+and `server-rank*.log` for every worker and TP rank. Require strict runtime,
+explicit sums and FP32 reductions, zero patched hooks, no FP8 NextN conversion
+and standard verification. Check `gamma` and `simulate_acc_len` against the
+resolved depth and golden curve for timing, with simulation off for Native.
+Expect BF16 target and draft queries, FP8 E4M3 full and BF16 sliding-window
+target KV, and BF16 draft KV. If `pending_resize` is true, use the final
+allocation logs for capacity. Runtime metadata alone cannot establish
+accumulation precision or bitwise equivalence.
+
 Check each rank's graph capture and opt-in kernel messages. For recipes with flat
 router GEMV buckets, check when the 64-row variant first loads relative to prefill
 graph capture and profiling. Retain any in-window compilation stalls in the score.
@@ -548,7 +609,7 @@ for d in "$TIMED_RUN" "$NATIVE_RUN"; do
     for f in exit controller.status client.status; do test "$(cat "$d/$f")" = 0; done
 done
 (cd "$TIMED_RUN/client" && sha256sum --quiet -c SHA256SUMS)
-PYTHONPATH="$IX/inferencex-e2e" python3.11 -B "$RECIPE/quality/compare_runs.py" \
+PYTHONPATH="$IX/inferencex-e2e" python -B "$RECIPE/quality/compare_runs.py" \
     "$TIMED_RUN" "$NATIVE_RUN"
 ```
 

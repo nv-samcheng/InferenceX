@@ -146,6 +146,7 @@ def plan(reference: Path) -> Json:
     role = roles["decode" if "decode" in roles else "agg"]
     args = role["args"]
     require(cfg["ergo_mode"] == "native", "quality requires a native release")
+    require(env["EVAL_ONLY"] == "true", "native release requires EVAL_ONLY")
     require(env["MODEL"] == args["served-model-name"] == MODEL, "wrong served model")
     require(
         env["FRAMEWORK"] == "sglang" and env["MODEL_PREFIX"] == "ergo",
@@ -340,6 +341,7 @@ def preflight(run: Path, target: Json) -> Json:
         "speedbench": dataset,
         "tokenizer": Path(os.environ["MAIN"]) / "tokenizer.json",
         "ax_manifest": run / "quality/client.sha256",
+        "qa_manifest": run / "quality/QA_SHA256SUMS",
         "ix": Path(os.environ["RELEASE"]) / "infx-client.tar.gz",
         "eval_manifest": Path(os.environ["EVAL_RUNTIME_DIR"]) / "runtime.tar.sha256",
         "data_manifest": Path(os.environ["EVAL_DATA_DIR"]) / "hf_home.tar.sha256",
@@ -372,6 +374,7 @@ def launch(run: Path, target: Json) -> None:
     child = os.environ.copy()
     for key, value in env.items():
         if key.startswith(("PREFILL_", "DECODE_")) or key in {
+            "EVAL_ONLY",
             "FRAMEWORK",
             "IS_AGENTIC",
             "PRECISION",
@@ -399,7 +402,7 @@ def launch(run: Path, target: Json) -> None:
             child["SPEED_DATASET"],
             str(out / "speed"),
             str(target["draft_tokens"]),
-            *([",".join(workers)] if workers else []),
+            ",".join(workers) if workers else f"{endpoint}/metrics",
         ],
         "eval": [
             "bash",
@@ -436,6 +439,10 @@ def audit(run: Path) -> Json:
     info = native(run, target)
     prepared = read(out / "prepared.json")
     require(all(prepared[k] == v for k, v in target.items()), "preflight parameters differ")
+    require(
+        sha(out / "QA_SHA256SUMS") == prepared["input_sha256"]["qa_manifest"],
+        "Native input manifest differs from preflight",
+    )
     errors = []
     for output_file, key in (
         ("hf_home.tar.sha256", "data_manifest"),

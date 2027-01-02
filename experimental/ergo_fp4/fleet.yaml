@@ -361,6 +361,7 @@ fleetc63twinpd:
     decode:
       base: tp8c36template
       workers: 2
+      retraction-bytes-per-rank: 7788363776
       args:
         attn-dp-size: 2
         chunked-prefill-size: 32768
@@ -469,6 +470,7 @@ fleetc137xsptwin:
     decode:
       base: tp8c36template
       workers: 2
+      retraction-bytes-per-rank: 7788363776
       args:
         attn-dp-size: 2
         chunked-prefill-size: 32768
@@ -680,6 +682,7 @@ fleetc172widefastpd:
     decode:
       base: tp8c36template
       workers: 1
+      retraction-bytes-per-rank: 10194878464
       args:
         attn-dp-size: 2
         chunked-prefill-size: 32768
@@ -888,6 +891,7 @@ fleetc380twinwidepdb:
     decode:
       base: tp8c36template
       workers: 1
+      retraction-bytes-per-rank: 10173677568
       args:
         attn-dp-size: 2
         chunked-prefill-size: 32768

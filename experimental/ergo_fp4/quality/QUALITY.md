@@ -1,10 +1,10 @@
 # Amazon Ergo FP4 native validation
 
-Use a separate deployment of the same release and the same point for validation. Start a fresh server with `ergo_build=1` and `ergo_mode=native`. Keep the same model snapshots, client concurrency, TP, EP, engine options and code revisions as the timed AgentX job. The native launch strips simulated acceptance controls. Every rank records launch evidence and the head records the resolved server parameters. The validation client calls `server.py verify` before sending requests.
+Use a separate deployment of the same release and the same point for validation. Start a fresh server with `ergo_build=1`, `ergo_mode=native` and `EVAL_ONLY=true`. Keep the same model snapshots, client concurrency, TP, EP, engine options and code revisions as the timed AgentX job. The native launch strips simulated acceptance controls. Every rank records launch evidence and the head records the resolved server parameters. The validation client calls `server.py verify` before sending requests.
 
 ## Prepare the clients
 
-Run the following in Bash from the pinned InferenceX checkout on a networked Linux ARM64 host. Supply absolute paths for the shared root `R` and an empty local build directory `BUILD`. Use local temporary storage for the Python environments. The AgentX client archive and checksum list are prepared in the [release instructions](../README.md). Keep the eval datasets, prompts, samples, logs and raw responses outside source control.
+[BUILD_INPUTS.md](../BUILD_INPUTS.md) already builds these inputs with the timed client. Only for a separate Native input build, run the following in Bash from the pinned InferenceX checkout on a networked Linux ARM64 host. Supply absolute paths for the shared root `R` and an empty local build directory `BUILD`. Use local temporary storage for the Python environments. Keep the eval datasets, prompts, samples, logs and raw responses outside source control.
 
 ```bash
 set -eo pipefail
@@ -25,6 +25,9 @@ PYTHONPATH="$IX_ROOT" "$BUILD/lm/venv/bin/python" -B "$Q/prepare_speed.py" --out
 (cd "$QA_ROOT/speed" && echo '94870ae8db8116713b03bc390825bc53a9d24bd9c2f36f29ea5b95ed9ca7640a  speedbench_coding.jsonl' | sha256sum -c -)
 (cd "$QA_ROOT/data" && sha256sum -c hf_home.tar.sha256)
 (cd "$QA_ROOT/eval-r1" && sha256sum -c runtime.tar.sha256)
+git rev-parse HEAD > "$QA_ROOT/InferenceX.txt"
+(cd "$QA_ROOT" && find . -type f ! -name QA_SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > QA_SHA256SUMS)
+(cd "$QA_ROOT" && sha256sum --strict -c QA_SHA256SUMS)
 ```
 
 The SPEED-Bench preparer uses the pinned test shards and verifies the official ordered prompt digest. The full preparer is also available from `inferencex-e2e` with `uv run --no-project --exclude-newer PT12H --python 3.12 --with datasets --with numpy --with pandas --with tiktoken python -m infx.bench.speedbench --output-dir "$QA_ROOT/speed"`. Use one preparer per new directory. The [GSM8K and GPQA preparer](DATA.md) checks the OpenAI Parquet files and the GPQA authors' Diamond CSV against pinned digests. It validates the task inputs and both seeded GPQA permutations after loading the offline cache.
@@ -53,7 +56,9 @@ The native server records the two launch controls `SGLANG_LOG_ERGO_NATIVE_LIMITS
 For points that explicitly set `SGLANG_LOG_ERGO_NATIVE_LIMITS=1`, the head server records counts and lengths for non-streaming requests with a 262,144-token request limit. This diagnostic leaves generation limits and official evaluation unchanged. After both jobs have stopped, run the following from the InferenceX checkout. Supply the two absolute run directories as `TIMED` and `NATIVE`. This example uses two serving hosts and includes GPQA.
 
 ```bash
-set -euo pipefail
+set -eo pipefail
+source inferencex-e2e/benchmarks/check_env.sh
+check_env_vars TIMED NATIVE
 diag=experimental/ergo_fp4/diagnostics
 python3.11 -B "$diag/test_native_limits.py"
 python3.11 -B "$diag/native_limits.py" --expected 0 "$TIMED/server.log" "$TIMED/server-rank1.log"

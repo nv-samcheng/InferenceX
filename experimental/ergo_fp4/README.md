@@ -1,16 +1,34 @@
 # Amazon Ergo FP4 with SGLang on GB300 NVL72
 
-Use one named point from [points.yaml](points.yaml) for both timed inference and native quality. Each point specifies an InferenceX SRT template, client concurrency and optional server overrides. The templates come from the [GB300 Ergo SRT variants](../../inferencex-e2e/benchmarks/multi_node/srt-slurm-recipes/ergo/sglang/gb300-fp4/agentx/agg-variants.yaml) and the corresponding [master search space](../../inferencex-e2e/configs/nvidia-master.yaml). These standalone recipes leave the production matrix unchanged.
+Use one named point from [fleet.yaml](fleet.yaml) or [points.yaml](points.yaml) for both timed inference and native quality. Each point specifies an InferenceX SRT template, client concurrency and optional server overrides. The templates come from the [GB300 Ergo SRT variants](../../inferencex-e2e/benchmarks/multi_node/srt-slurm-recipes/ergo/sglang/gb300-fp4/agentx/agg-variants.yaml) and the corresponding [master search space](../../inferencex-e2e/configs/nvidia-master.yaml). These standalone recipes leave the production matrix unchanged.
 
 The renderer merges the template and overrides using InferenceX's SRT merge rules. It resolves the [golden DSpark acceptance curve](../../inferencex-e2e/infx/golden_al_distribution/README.md) from the resulting block size and thinking mode. AgentX uses the real draft token with simulated acceptance. Native validation removes the simulation controls. Both deployments use the original model checkpoints, BF16 activations, FP32 LM head, FP8 E4M3 full-attention cache and BF16 sliding-window cache.
 
 The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution/identities.yaml#L40-L51) matches model prefix `ergo` and method `dspark` to `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block`. The MXFP8 label describes the upstream reference collection. The [GB300 serving recipe](../../inferencex-e2e/configs/nvidia-master.yaml#L9770-L9779) retains the original FP4 target and BF16 draft weights.
 
+## Reproduction scope
+
+The seven routed release configurations in [FLEET.md](FLEET.md#release-routing)
+reproduce a fixed protocol, **not an official InferenceX submission**. Keep
+AgentX 1.0.14 and this checkout's curve selector for both timing and the
+Native gate. The `block` in the curve name describes the collection, not
+a request to enable block verification in the engine.
+
+For comparison, upstream InferenceX at `455bd6599eb85657cc5be5ae7502edfca42ada8d`
+requires [AgentX `~=1.0.15` for Ergo](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/configs/agentx-harness-versions.yaml#L6)
+and [selects a different curve for standard verification](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/infx/golden_al_distribution/identities.yaml#L79-L90).
+At depth 7 with thinking on, the two targets are 4.07 here and 4.03 upstream.
+The [upstream checklist](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md#L70-L77)
+also requires upstream recipe coverage and running the engine image as
+shipped absent a waiver. The offline source wheels here test the branches,
+not the image's baked packages. A different image, harness, acceptance
+target or serving recipe needs a separate run, not a rescore of these jobs.
+
 ## Point selection
 
 The number of simultaneous **AgentX clients** is the integer after `c` in the point key and may differ from the concurrency of the MI355X row it is compared with. The server can admit a different number of requests. When moving a recipe to another client count, resize `max-running-requests`, `cuda-graph-max-bs-decode` and the NVLink gather buffers together. The optional key `client: dedicated` or `client: colocated` overrides the template's client placement. For every point in `points.yaml`, TP and EP both equal the number of serving GPUs. The target, draft, prefill and decode all use that same group. A separate CPU client occupies another four-GPU host at some points. Those four reserved GPUs do no inference. Check `physical_gpus`, `allocated_gpus`, rank placement and the scorer denominator before comparing results.
 
-[reviewed.yaml](reviewed.yaml) lists further serving arguments and environment settings admitted after review, each with its admitted values. The renderer refuses settings that control precision, model identity, topology or acceptance. The optional key `deepgemm: NAME` selects a pinned patch set from [deepgemm](deepgemm/overlays.json) for the image's DeepGEMM. The renderer embeds the patch and its file digests in the resolved recipe, so they are part of the recipe fingerprint.
+[reviewed.yaml](reviewed.yaml) lists further serving arguments and environment settings admitted after review, each with its admitted values. The renderer refuses settings that control precision, model identity, topology or acceptance. The optional `deepgemm: wide-exact-v2` selects a compiled-in dispatch policy from the pinned Mega source distribution. Its header digest is part of the fingerprint. The tuned TP8 path uses `SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE=1`; the [installed-package check](build_server.py) verifies both policies and stock dispatch. No runtime source edits are required.
 
 [FLEET.md](FLEET.md) describes points in [fleet.yaml](fleet.yaml) that serve through several routed workers, including disaggregated prefill and decode.
 
@@ -39,7 +57,7 @@ The official templates compute differently from one another, so each is its own 
 [exact.py](exact.py) compares every resolved role with its template before a recipe is rendered or prepared for release, and refuses any difference that [exact.yaml](exact.yaml) does not list:
 
 - **Free settings** decide which requests run together, how batches are padded, where bytes are stored and how the host runs. They include admission limits, the prefill interval, scheduling policy, decode graph sizes, `--disable-attn-tp-gather`, one fixed DSpark depth with its golden acceptance length, cache sizing and disaggregation. Prefill chunks stay at 4,096 tokens or more. Prefill graphs use the breakable backend below 2,048 tokens, where eager prefill takes the same replicated path, unless an exact option covers larger graphs.
-- **Exact options** are opt-in runtime features shown to return the same bits as the unmodified component on GB300. Each entry in `exact.yaml` records the evidence and the template families, fleet roles, DSpark depths, row counts, chunk sizes and companion settings it covers.
+- **Exact options** are opt-in features that require bitwise parity with the unmodified component on GB300. Each entry in `exact.yaml` records the evidence and the template families, fleet roles, DSpark depths, row counts, chunk sizes and companion settings it covers. These checks constrain the recipe, not the executed kernels. Verify the tactics and outputs selected by the pinned runtime separately.
 
 | Option | Main controls |
 | --- | --- |
@@ -73,7 +91,7 @@ The official templates compute differently from one another, so each is its own 
 | Expert replicas inside row-sharded verify | `SGLANG_OPT_ERGO_XSP_MIN_TOKENS` |
 | Row-sharded verify up to 1,024 rows | `SGLANG_OPT_ERGO_XSP_WIDE` |
 | Keep the multimem reduction inside sequence-parallel prefill graphs | `SGLANG_OPT_ERGO_SP_PREFILL_GRAPH` |
-| Stop probing MoE tactics after the profiling pool fails | `SGLANG_OPT_ERGO_MOE_TUNE_ONCE` |
+| Manage the profiling pool lifetime during MoE autotuning | `SGLANG_OPT_ERGO_MOE_TUNE_ONCE` |
 | Exact load-back span for prefill ranking | `SGLANG_OPT_EXACT_LOAD_BACK_SPAN` |
 | Time-budgeted prefill chunking | `SGLANG_OPT_PREFILL_TIME_BUDGET` |
 | Shorter prefill loop for KV handoff | `SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND`, `SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS`, `SGLANG_OPT_TRTLLM_MHA_CTX_HOST_OFFSETS` |
@@ -87,11 +105,17 @@ Other opt-in features of the pinned runtime stay off. `qualify.py` flags a timed
 
 ## Candidates
 
+The seven release keys, in order of increasing client concurrency, are
+`fleetc40exactpoolb`, `fleetc56overflowc`, `fleetc63twinpd`, `fleetc137xsptwin`,
+`fleetc172widefastpd`, `fleetc200directpd` and `fleetc380twinwidepdb`.
+Keep the last two as separate candidates for MI64, not two arms of one measurement.
+[Fleet routing](FLEET.md#routers) and all quality gates apply to each pair.
+
 Keys ending in `template` are unmodified templates that fleet roles start from. The table names the main changes; [fleet.yaml](fleet.yaml) and [points.yaml](points.yaml) hold every setting.
 
 - **Single-request decode path**: front pass for persistent experts, exact commit columns, radix top-p, tail graph and related trims for one request on `tp8c1`.
 - **Decode stack**: request-owned verify tail, fused gate, alternative verify attention schedules, vectorized norms, faster draft stages and related trims.
-- **Wide expert parallelism**: MegaMoE across attention groups of eight ranks with the `wide-exact-v2` DeepGEMM overlay. The reference for each group is one standalone eight-rank worker of the same template holding the same batch.
+- **Wide expert parallelism**: MegaMoE across attention groups of eight ranks with the `wide-exact-v2` DeepGEMM policy. The reference for each group is one standalone eight-rank worker of the same template holding the same batch. Subgroup and fixed-order kernel checks do not prove bitwise equality of a full multi-worker deployment.
 - **Prefill stack**: per-token savings, wider context-attention launches, learned expert placement, time-budgeted chunks, shortest prefill first and a host cache extended onto decode hosts.
 - **Small-batch options** on single workers: fused gate and token-major router, wider up-projection tile, tokenizer options and early top-p plan construction.
 
@@ -114,98 +138,120 @@ Keys ending in `template` are unmodified templates that fleet roles start from. 
 
 To isolate one change, repeat both deployments with identical sources, image, models, trace and hardware topology. Changed placement and trace mix can confound a comparison.
 
-To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with Python 3.11 and PyYAML.
+To inspect the resolved topology, command and synthetic acceptance settings, set `POINT_BASE` to the chosen key and `REPORT` to a new file outside the checkout. Run from the InferenceX root with the [packing environment](SOURCE_BUILD.md).
 
 ```bash
 set -eo pipefail
 source inferencex-e2e/benchmarks/check_env.sh
 check_env_vars POINT_BASE REPORT
 export PYTHONPATH="$PWD/inferencex-e2e"
-python3.11 -B experimental/ergo_fp4/render.py "$PWD" "$POINT_BASE" "$REPORT"
-python3.11 -B experimental/ergo_fp4/test_points.py
-python3.11 -B experimental/ergo_fp4/test_compare.py
-python3.11 -B experimental/ergo_fp4/test_release.py
-python3.11 -B experimental/ergo_fp4/test_fleet.py
-python3.11 -B experimental/ergo_fp4/test_exact.py
-(cd experimental/ergo_fp4 && python3.11 -B -m unittest test_attest)
+python -B experimental/ergo_fp4/render.py "$PWD" "$POINT_BASE" "$REPORT"
+python -B -m unittest discover -s experimental/ergo_fp4
 ```
 
 ## Prepare the build inputs
 
-1. Follow [SOURCE_BUILD.md](SOURCE_BUILD.md) in an empty working directory. Use the reported InferenceX SHA and its two locked server revisions. Keep the resulting environment variables and fresh checkouts.
-2. Set `R` to a new absolute shared directory mounted on all job hosts. Set `BUILD` to an empty absolute local build directory on a networked Linux ARM64 host with Python 3.11 or later, GCC, curl and GNU tar. Use local storage for package installation and trace preparation. Set `IX` and `RECIPE` on this host to the same clean checkout and recipe directory. Keep the build outputs outside the repositories.
-3. Import the image from [RUN_ON_SLURM.md](RUN_ON_SLURM.md) on ARM64 with Enroot and provide the pinned target and draft checkpoints. The image import below pins the Linux ARM64 child manifest of that image index. The job needs four GB300 GPUs per host in a single NVL72 segment.
-
-Run on the ARM64 host. For offline trace preparation, set `WEKA_ARCHIVE` to a previously verified `weka-resolved.tar` and `WEKA_DIGEST` to its SHA-256. This option regenerates all processed Arrow files from the original Hub snapshot. With both variables unset the script fetches the pinned revision. The client uses CPython 3.11.18, AgentX-Harness 1.0.14 and the pinned dependency set in [requirements-client.txt](requirements-client.txt). The installer checks the entire package list against that lock. The dataset preparer verifies the SHA-256 of the uncapped Weka source, the count of 393 sessions, their order and the digest of every processed Arrow shard. The preparer uses the pinned datasets JSON codec and the original chunk boundaries to handle individual records exceeding the PyArrow JSON reader limit. Reuse the same validated trace snapshot across points.
+1. Follow [source checkout and packing](SOURCE_BUILD.md#optimized-release) in an empty directory with the reported InferenceX SHA. Keep the environment variables and fresh checkouts. Set `R` to a new shared directory mounted on all job hosts.
+2. Use the [prebuilt image and snapshots](RUN_ON_SLURM.md#site-inputs). Reuse a verified ARM64 squashfs with its recorded `base.sha256`. If an import is needed, the commands here pin the ARM64 child manifest, not a new image build.
+3. [Build and install the server](SOURCE_BUILD.md#build-and-install-offline) once on CPU in that image. [Prepare the benchmark inputs](BUILD_INPUTS.md) once on networked ARM64 CPU. This includes the [Native environment](quality/QUALITY.md), CPython 3.11.18 and [locked AgentX 1.0.14](requirements-client.txt), all 393 Weka sessions and verified Arrow shards.
 
 ```bash
 set -eo pipefail
 umask 077
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
-check_env_vars IX RECIPE IX_SHA R BUILD
-test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
-dest="$R/integration/$IX_SHA/client"
-mkdir -p "$R/images" "$R/integration/$IX_SHA"
-mkdir "$dest" "$R/integration/$IX_SHA/inputs"
-python3 -IB "$RECIPE/build_client.py" "$BUILD/client" \
-    "$IX/inferencex-e2e/infx/bench/agentic/requirements.txt"
-cp "$BUILD/client"/{runtime.tar,runtime.sha256,installed.txt} "$dest/"
-(cd "$dest" && sha256sum -c runtime.sha256)
-if [[ -n $WEKA_ARCHIVE || -n $WEKA_DIGEST ]]; then
-    check_env_vars WEKA_ARCHIVE WEKA_DIGEST
-    printf '%s  %s\n' "$WEKA_DIGEST" "$WEKA_ARCHIVE" | sha256sum -c -
-    mkdir -p "$BUILD/inputs/hf"
-    tar --no-same-owner -xf "$WEKA_ARCHIVE" -C "$BUILD/inputs/hf"
-    export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1
-fi
-HF_HUB_DISABLE_XET=1 RAYON_NUM_THREADS=2 OMP_NUM_THREADS=2 \
-    "$BUILD/client/venv/bin/python" -B "$RECIPE/prepare_data.py" "$BUILD/inputs"
-cp "$BUILD/inputs"/{weka-processed.tar,weka-resolved.tar,weka.sha256,weka.json} "$R/integration/$IX_SHA/inputs/"
-(cd "$R/integration/$IX_SHA/inputs" && sha256sum -c weka.sha256)
+check_env_vars R
+mkdir -p "$R/images"
+test ! -e "$R/images/base.sqsh"
 child=sha256:62920d25cf3931da0cf619614c7385b0fee91f8ba280094ca6fcfef4ab3bbe5f
 enroot import -o "$R/images/base.sqsh" "docker://docker.io#lmsysorg/sglang@$child"
 (cd "$R/images" && sha256sum base.sqsh > base.sha256)
 ```
 
-Follow [quality/QUALITY.md](quality/QUALITY.md) to build the native quality environment and prepare its inputs under `$R/integration/$IX_SHA/quality`. Keep the checkpoint, client and quality inputs read-only during measurement. On a separate packing host, transfer only the two checksum manifests needed below and the server source bundle. Run from a clean checkout at the same InferenceX revision.
+Keep the snapshots and all build outputs read-only during measurement. On a separate packing host, keep the original server-source bundle and copy back `server.sha256` and its sibling `build.json`, `client/runtime.sha256`, `inputs/weka.sha256` and `quality/QA_SHA256SUMS` at the same relative paths. Prepare both services from the same clean checkout.
 
 ## Prepare the timed and native releases
 
-Choose the point key in `POINT_BASE`. Set `GEN` to a new run generation such as `g1`. The example assumes the packing host can see the shared paths. The release tool verifies the three Git identities, checks archive hashes and includes the InferenceX client exported directly from that checkout. It appends `final` and `quality` to keep the two job directories separate. The client concurrency is the integer after `c`. The server's maximum active requests can differ.
+Choose the point key in `POINT_BASE`. Set `GEN` to a new run generation such as `g1`. Set `PACK_ROOT` to the local mirror of the receipts, or to `$R` on shared storage. The release tool verifies the three Git identities, checks archive hashes and includes the InferenceX client exported directly from that checkout. It appends `final` and `quality` to keep the two job directories separate. The client concurrency is the integer after `c`. The server's maximum active requests can differ.
 
 ```bash
 set -eo pipefail
 umask 077
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
-check_env_vars IX RECIPE IX_SHA R POINT_BASE GEN
+check_env_vars IX RECIPE IX_SHA PACK_ROOT POINT_BASE GEN
 if [[ $POINT_BASE == *baseline ]]; then
     check_env_vars BASELINE_BUNDLE
     bundle="$BASELINE_BUNDLE"
+    server=server-stock
 else
     check_env_vars BUNDLE
     bundle="$BUNDLE"
+    server=server
 fi
 test "$(git -C "$IX" rev-parse HEAD)" = "$IX_SHA"
 export PYTHONPATH="$IX/inferencex-e2e"
-python3.11 -c 'import yaml'
+receipts="$PACK_ROOT/integration/$IX_SHA"
 for mode in agentx native; do
-    python3.11 -B "$RECIPE/prepare_release.py" "$POINT_BASE" "$mode" "$bundle" \
-        "$R/integration/$IX_SHA/client/runtime.sha256" "$R/integration/$IX_SHA/inputs/weka.sha256" "$R/scripts/$GEN"
+    quality=()
+    if [[ $mode == native ]]; then
+        quality=(--quality-sha256 "$receipts/quality/QA_SHA256SUMS")
+    fi
+    python -B "$RECIPE/prepare_release.py" "$POINT_BASE" "$mode" "$bundle" \
+        "$receipts/client/runtime.sha256" "$receipts/inputs/weka.sha256" \
+        "$PACK_ROOT/scripts/$GEN" --server-sha256 "$receipts/$server/server.sha256" "${quality[@]}"
 done
 for key in "${POINT_BASE}final" "${POINT_BASE}quality"; do
-    (cd "$R/scripts/$GEN/$key" && sha256sum -c --quiet SHA256SUMS && sha256sum SHA256SUMS)
+    (cd "$PACK_ROOT/scripts/$GEN/$key" && sha256sum -c --quiet SHA256SUMS && sha256sum SHA256SUMS)
 done
 ```
 
-The packing host needs Python 3.11 with PyYAML (tested with 6.0.2). Review each `reference/$key.json` for the fully resolved rank environment, topology, golden acceptance, template overrides and expected AgentX command. The standalone recipe fingerprint hashes the effective SRT configuration and benchmark environment. The release manifest and build receipts additionally identify source and binary inputs.
+Review both `launch-plan.json` files before allocation. These contain the actual planners' outputs with example addresses, including per-rank arguments, effective role environments, router command, KV provider commands and either AgentX argv or the Native quality plan. Compare them with the runtime evidence using the actual placement. `reference/$key.json` records the underlying recipe with its golden settings in both modes. The shared fingerprint hashes the canonical timed recipe. Native requires `EVAL_ONLY=true` instead of `false` and removes all simulation settings, including the bonus, when constructing each rank's launch. The manifest and build receipts identify sources and binaries separately.
 
 ## Run and check
 
-Run the [Slurm steps](RUN_ON_SLURM.md) separately for both keys with the corresponding manifest hashes. Each serving host builds both wheels from the supplied source bundle before starting SGLang. Use a fresh server, scratch directory and results directory per point. The front end serves direct HTTP on the head rank, through a router for fleet points. A dedicated client host, when configured, contributes zero serving GPUs.
+Run the [Slurm steps](RUN_ON_SLURM.md) separately for both keys with the corresponding manifest hashes. Each serving host verifies the preinstalled server archive before starting SGLang. Use a fresh server, scratch directory and results directory per deployment. The front end serves direct HTTP on the head rank, through a router for fleet points. A dedicated client host, when configured, contributes zero serving GPUs.
 
-The timed client uses the [AgentX profile](../../inferencex-e2e/docs/agentx-standalone.md) with an uncapped trace, the default seed and warmup, a 3,600-second warmup grace period and a 3,600-second profiling window. It checks the command against InferenceX replay generation, records the exact invocation and runs the InferenceX scorer. This standalone deployment has no power producer and sets `REQUIRE_POWER=0`. Do not report power efficiency from these runs.
+The timed client uses the [AgentX profile](../../inferencex-e2e/docs/agentx-standalone.md) with an uncapped trace, seed 42, 10 warmup requests per lane, a 3,600-second warmup grace and a 3,600-second profiling window. Fleet profiles explicitly allow `--benchmark-grace-period 600` instead of the 30-second default. This is a **drain limit**, not more send time. Disclose it when comparing runs. Throughput includes the actual drain through the last response. The client checks the command against InferenceX replay generation, records the exact invocation and runs the InferenceX scorer. This standalone deployment has no power producer and sets `REQUIRE_POWER=0`. Do not report power efficiency from these runs.
 
 For every point, check the profile phase duration, successful requests, errors, drain cancellations, build receipts and `client/status.json`. Require the official scorer and [native quality gates](quality/QUALITY.md) to pass, including SPEED-Bench, GSM8K and GPQA Diamond when applicable. Verify the two deployments with `quality/compare_runs.py`. Use only the resulting full-hour score files in [the MI355X comparison](COMPARE.md). A single GB300 measurement must meet the interactivity, total throughput, output throughput and P90 TTFT requirements of one MI355X row, at any client concurrency. Report coverage independently at levels 1, 2 and 3. Use `--uplift-percent 50` for the stretch objective and repeat `--baseline` once per unmodified SGLang control. The [comparison tool](COMPARE.md) checks the numerical criteria only.
+
+### Qualify a release pair
+
+Use `qualify.py pair` for both fleets and single-worker deployments.
+The additional `score_release.py` replay and its `--reference` inputs are
+**fleet only**. Use the same fleet point for each reference, not a stock
+control or a different configuration at the same concurrency. Supply
+stock scores to [compare.py](COMPARE.md) separately.
+
+Run from the pinned packing environment after the [job and cleanup checks](RUN_ON_SLURM.md#check-the-run).
+Set `TIMED_RUN` and `NATIVE_RUN` to collected directories and `PRIOR` to the full
+timed run directory of the same point. Repeat `--reference` for each baseline.
+If only one baseline exists, omit `SECOND_PRIOR`. Keep each command's stdout
+and exit status. `score_release.py` returns 1 on a gate miss and 2 for invalid
+or incomplete evidence. It does not replace `qualify.py pair` or independent
+checks of numerical precision, placement, cache allocations and kernel logs.
+
+```bash
+set -eo pipefail
+source "$IX/inferencex-e2e/benchmarks/check_env.sh"
+check_env_vars IX RECIPE TIMED_RUN NATIVE_RUN PRIOR
+export PYTHONPATH="$IX/inferencex-e2e"
+python -B "$RECIPE/qualify.py" pair "$TIMED_RUN" "$NATIVE_RUN"
+refs=(--reference "primary=$PRIOR")
+if [[ -n $SECOND_PRIOR ]]; then refs+=(--reference "repeat=$SECOND_PRIOR"); fi
+python -B "$RECIPE/score_release.py" "$TIMED_RUN" "$NATIVE_RUN" \
+    --grace-seconds 600 --price 2.31 "${refs[@]}"
+```
+
+Require zero request errors and cancellations, P90 TTFT strictly below 1 s
+and both P90 speeds within 3% of every supplied baseline. In addition to
+the AgentX timer checks, release scoring requires the measured sending
+interval to be within 2 ms of 3,600 s. Preserve the signed difference.
+Chart speed uses
+the reciprocal of P90 full-response ITL rounded to five decimals in seconds;
+raw speed uses the reciprocal before rounding. For this comparison use
+USD 2.31 per serving GB300-hour and all input and output tokens from the
+earliest profiling request start through the last completion. This is
+separate from the full-precision [MI355X levels](COMPARE.md).
 
 ### Verify the AgentX window
 
@@ -214,7 +260,7 @@ Set `TIMED_RUN` to the collected timed job directory. Check the configured 3,600
 ```bash
 set -eo pipefail
 (cd "${TIMED_RUN:?}/client" && sha256sum --quiet -c SHA256SUMS)
-python3.11 -IB - "$TIMED_RUN/client" <<'PY'
+python -IB - "$TIMED_RUN/client" <<'PY'
 import json, re, sys
 from pathlib import Path
 
@@ -246,7 +292,7 @@ if sent > completed + cancelled and "for cancelled credits to return" in log:
     cancelled = sent - completed
 assert sent == completed + cancelled
 assert completed > 0 and fields["final_request_errors"] == "0"
-assert not cancelled or fields["grace_period_timeout_triggered"] == "True"
+assert cancelled == 0 and int(fields["final_request_errors"]) == 0
 print(status["job_id"], "completed", completed, "cancelled", cancelled, "send_ns", stop - start,
       "offset_ns", stop - start - 3600 * 10**9, "drain_ns", end - stop)
 PY

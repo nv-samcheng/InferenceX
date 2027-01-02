@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from infx.bench.proc import status
 from infx.launch import proc
 
+_TERM_NOTICE_SECONDS = 120
+
 
 class _Placement(BaseModel):
     model_config = ConfigDict(strict=True)
@@ -24,6 +26,13 @@ class _Placement(BaseModel):
     dedicated_client: bool
     ergo_mode: Literal["native", "agentx"]
     ergo_build: int
+
+
+class _Plan(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    mode: Literal["native", "agentx"]
+    minimum_seconds_after_ready: int = Field(gt=0)
 
 
 class _Site(BaseModel):
@@ -49,7 +58,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _verify(release: Path, pin: str) -> tuple[_Site, _Placement]:
+def _verify(release: Path, pin: str) -> tuple[_Site, _Placement, _Plan]:
     point = release.name
     if not re.fullmatch(r"(?:tp[48]|fleet)c[1-9][0-9]*[a-z]*(?:final|quality)", point):
         raise ValueError("invalid Ergo point")
@@ -59,7 +68,7 @@ def _verify(release: Path, pin: str) -> tuple[_Site, _Placement]:
     if hashlib.sha256(manifest).hexdigest() != pin:
         raise ValueError("release digest mismatch")
     reference = f"reference/{point}.json"
-    required = {"batch.sh", "stage.sh", "site.sh", "check_env.sh", reference}
+    required = {"batch.sh", "stage.sh", "site.sh", "check_env.sh", "launch-plan.json", reference}
     for row in manifest.decode().splitlines():
         digest, name = row.split("  ", 1)
         path = release / name
@@ -81,18 +90,24 @@ def _verify(release: Path, pin: str) -> tuple[_Site, _Placement]:
             raise ValueError("expected one export per site variable")
         site[key] = value
     cfg = _Placement.model_validate_json((release / reference).read_bytes())
+    plan = _Plan.model_validate_json((release / "launch-plan.json").read_bytes())
     suffix = "final" if cfg.ergo_mode == "agentx" else "quality"
-    if cfg.key != point or not point.endswith(suffix) or cfg.ergo_build != 1:
+    if (
+        cfg.key != point
+        or not point.endswith(suffix)
+        or cfg.ergo_build != 1
+        or plan.mode != cfg.ergo_mode
+    ):
         raise ValueError("inconsistent release key, service mode or build")
     if 4 * (cfg.nodes - cfg.dedicated_client) != cfg.physical_gpus:
         raise ValueError("serving GPUs and client placement disagree with the allocation")
-    return _Site.model_validate(site), cfg
+    return _Site.model_validate(site), cfg, plan
 
 
 def submit(args: argparse.Namespace) -> int:
     try:
         release = args.release.resolve(strict=True)
-        site, cfg = _verify(release, args.pin)
+        site, cfg, plan = _verify(release, args.pin)
         gen = release.parent.name
         name = f"{site.prefix}-{cfg.key}-{gen}"
         remote = Path(site.root) / "scripts" / gen / cfg.key
@@ -101,6 +116,10 @@ def submit(args: argparse.Namespace) -> int:
             "01:30:00" <= limit <= ("02:00:00" if args.qos == "short" else "04:00:00")
         ):
             raise ValueError("invalid deployment time limit for the selected QoS")
+        hours, minutes, seconds = map(int, limit.split(":"))
+        usable = hours * 3600 + minutes * 60 + seconds - _TERM_NOTICE_SECONDS
+        if usable <= plan.minimum_seconds_after_ready:
+            raise ValueError("time limit leaves no room for startup before the required run")
         argv = [
             "sbatch",
             f"--account={site.account}",
@@ -113,7 +132,7 @@ def submit(args: argparse.Namespace) -> int:
             "--mem=0",
             f"--time={limit}",
             "--no-requeue",
-            "--signal=B:TERM@120",
+            f"--signal=B:TERM@{_TERM_NOTICE_SECONDS}",
             f"--chdir={site.root}",
             f"--output={site.root}/logs/{cfg.key}-{gen}-%j.log",
         ]

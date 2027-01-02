@@ -8,7 +8,9 @@ import pytest
 from infx.launch.__main__ import main
 
 
-def sealed(root: Path, *, lease="owner:", dedicated=True, nodes=3, mode="native") -> list[str]:
+def sealed(
+    root: Path, *, lease="owner:", dedicated=True, nodes=3, mode="native", minimum=3000
+) -> list[str]:
     key = "fleetc8examplequality"
     release = root / "scripts/g2" / key
     (release / "reference").mkdir(parents=True)
@@ -26,6 +28,7 @@ def sealed(root: Path, *, lease="owner:", dedicated=True, nodes=3, mode="native"
         "batch.sh": "exit 0\n",
         "stage.sh": "exit 0\n",
         "check_env.sh": "exit 0\n",
+        "launch-plan.json": json.dumps({"mode": mode, "minimum_seconds_after_ready": minimum}),
         f"reference/{key}.json": json.dumps(config),
     }
     manifest = release / "SHA256SUMS"
@@ -75,6 +78,12 @@ def test_unleased_colocated_submission_uses_only_serving_nodes(tmp_path, monkeyp
         "--exclude=host07",
         "--job-name=trial-fleetc8examplequality-g2",
     } <= set(capfd.readouterr().out.splitlines())
+
+
+def test_insufficient_wall_time_rejected_before_leasing(tmp_path, capsys):
+    argv = sealed(tmp_path, minimum=7100)
+    assert main([*argv, "--lease", "must-not-call"]) == 1
+    assert "startup" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("fault", ["modified", "client", "mode", "lease"])

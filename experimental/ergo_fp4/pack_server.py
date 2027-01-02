@@ -2,7 +2,10 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
+
+SRT = "inferencex-e2e/utils/srt-slurm"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -19,6 +22,13 @@ def clean_head(repo: Path, name: str) -> str:
 def load_pins(*, baseline: bool) -> dict[str, str]:
     filename = "baseline_pins.json" if baseline else "server_pins.json"
     return json.loads(Path(__file__).with_name(filename).read_text())
+
+
+def srt_revision(root: Path) -> str:
+    expected = git(root, "rev-parse", f"HEAD:{SRT}")
+    if not (root / SRT / ".git").exists() or clean_head(root / SRT, "srt-slurm") != expected:
+        raise ValueError("Initialize the pinned srt-slurm submodule")
+    return expected
 
 
 def pack(
@@ -55,9 +65,14 @@ def main() -> None:
     pins = load_pins(baseline=args.baseline)
     output = args.output.resolve()
     output.mkdir(parents=True)
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[2]
+    mega_paths = ["sgl_nvidia_mega", "LICENSE", "README.md", "pyproject.toml"]
+    if not args.baseline:
+        mega_paths.extend(["ergo_deepgemm", "test_ergo_install.py", "NOTICE"])
     manifest = {
         "InferenceX": clean_head(root, "InferenceX"),
+        "srt-slurm": srt_revision(root),
+        "baseline": args.baseline,
         "sglang": pack(
             args.sglang,
             "sglang",
@@ -70,14 +85,16 @@ def main() -> None:
             ],
             pins,
         ),
-        "sgl-nvidia-mega": pack(
-            args.mega,
-            "sgl-nvidia-mega",
-            output,
-            ["sgl_nvidia_mega", "LICENSE", "README.md", "pyproject.toml"],
-            pins,
-        ),
+        "sgl-nvidia-mega": pack(args.mega, "sgl-nvidia-mega", output, mega_paths, pins),
     }
+    if not args.baseline:
+        headers = output / "headers.tar.gz"
+        subprocess.run(
+            [sys.executable, "-IB", args.mega / "ergo_deepgemm/fetch_headers.py", headers],
+            check=True,
+        )
+        with headers.open("rb") as stream:
+            manifest["headers_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

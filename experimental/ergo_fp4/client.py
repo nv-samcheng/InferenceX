@@ -24,7 +24,6 @@ from infx.bench.agentic.venv import Runtime
 from infx.results.agentic import _gpu_shape
 from infx.results.agentic.artifacts import find_server_log_paths
 
-MODEL_DIR = os.environ["MODEL_DIR"]
 LOADER = "semianalysis_cc_traces_weka_062126"
 
 
@@ -60,6 +59,7 @@ def plan_for(
 ) -> tuple[run.Plan, dict[str, str], list[str]]:
     require(cfg["key"] == point and cfg["ergo_mode"] == "agentx", "point mismatch")
     env = {**base, **cfg["client_env"], **cfg["official"]["benchmark"]["env"]}
+    require(env["EVAL_ONLY"] == "false", "expected a timed profile")
     require(env["IS_MULTINODE"] in ("1", "true"), "invalid topology")
     roles = cfg["official"]["roles"]
     fleet = cfg["official"].get("ergo_fleet")
@@ -93,7 +93,7 @@ def plan_for(
         SRT_FRONTEND_PORT=port,
         INFERENCEX_WORKER_MEMORY_MIB=str(920000 * serving),
         **topology,
-        TOKENIZER=MODEL_DIR,
+        TOKENIZER=base["MODEL_DIR"],
         AIPERF_RUNTIME_DIR=str(runtime.root),
         AIPERF_FAILED_REQUEST_THRESHOLD="0.10",
         REQUIRE_POWER="0",
@@ -110,6 +110,7 @@ def plan_for(
     require(
         plan.replay.duration == 3600
         and plan.replay.warmup_grace_period == "3600"
+        and (not fleet or plan.replay.benchmark_grace_period == "600")
         and plan.replay.loader == LOADER
         and not plan.replay.unsafe_override
         and plan.chat_budget is None,
@@ -126,7 +127,7 @@ def plan_for(
     pattern = re.compile("|".join(map(re.escape, moved)))
     expected = [str(runtime.agentx)] + [
         pattern.sub(lambda m: moved[m[0]], s)
-        .replace("/path/to/Ergo", MODEL_DIR)
+        .replace("/path/to/Ergo", base["MODEL_DIR"])
         .replace("/output/aiperf_artifacts", str(plan.replay.artifact_dir))
         for s in cfg["example_argv"][1:]
     ]
@@ -170,7 +171,14 @@ def main(mode: str) -> int:
     if "ergo_fleet" in cfg["official"]:
         layout = json.loads((root / "layout.json").read_text())
     plan, env, argv = plan_for(
-        point, cfg, dict(os.environ), result, os.environ["HEAD"], os.environ["PORT"], runtime, layout
+        point,
+        cfg,
+        dict(os.environ),
+        result,
+        os.environ["HEAD"],
+        os.environ["PORT"],
+        runtime,
+        layout,
     )
     # Only the allow-listed clean environment provided by client.sh is present.
     meta = dict(
@@ -193,16 +201,23 @@ def main(mode: str) -> int:
         return 0
     require(mode in ("stage", "run") and runtime.active(), "unexpected venv or mode")
     meta["agentx"] = importlib.metadata.version("agentx-harness")
+    transport = importlib.metadata.distribution("agentx-harness").locate_file(
+        "aiperf/transports/base_transports.py"
+    )
+    meta["transport_sha256"] = digest(transport)
     require(
         sys.version_info[:2] == (3, 11)
         and meta["agentx"] == "1.0.14"
+        and meta["transport_sha256"]
+        == "3384f8fab4c12f0b0163fc90c3efef2166c0c4494d36279db06082bb4401ce01"
         and platform.machine() == "aarch64",
         "unexpected client platform",
     )
-    require(Path(MODEL_DIR, "tokenizer.json").is_file(), "missing tokenizer")
+    tokenizer = Path(env["MODEL_DIR"], "tokenizer.json")
+    require(tokenizer.is_file(), "missing tokenizer")
     meta["installed_sha256"] = digest(runtime.root / "installed.txt")
     meta["weka_sha256"] = digest(result / "weka.json")
-    meta["tokenizer_sha256"] = digest(Path(MODEL_DIR, "tokenizer.json"))
+    meta["tokenizer_sha256"] = digest(tokenizer)
     require(
         json.loads((result / "weka.json").read_text())["status"] == "PASS", "dataset not verified"
     )

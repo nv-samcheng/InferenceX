@@ -1,23 +1,55 @@
 import argparse
 import hashlib
+import importlib
+import importlib.metadata
+import importlib.util
 import json
 import os
+import platform
 import re
-import shlex
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
+import venv
 from pathlib import Path
 from zipfile import ZipFile
 
+IMAGE_COMMIT = "fab05601aa8e5a107d82ec5c15e7ff637225475c"
+PRIMS_SHA256 = "2cb5d77b24d7b541623f6b181e691b8a7aea2575cf6cba2c20490173357b5d81"
+KONLY_SOURCE = "sglang/kernels/jit/csrc/attention/trtllm_konly.cu"
+RUST = {
+    "sglang/srt/rust_extensions/_bench.cpython-312-aarch64-linux-gnu.so": "9293d30c00b04f0d28c86e484c44b9c4fb8b79f6b7c8015e850c78c80a2df98c",
+    "sglang/srt/rust_extensions/_multimodal.cpython-312-aarch64-linux-gnu.so": "0f42c71d29a86107f54597afd10fb2f291d7db8e1c76d89b7524302881124098",
+    "sglang/srt/rust_extensions/_server.cpython-312-aarch64-linux-gnu.so": "7d66b100534bb79e2792d8cb8a6039472f84cc4f10ce2770b373c688db8220ea",
+    "sglang/srt/mem_cache/rust_tree_core/mem_cache.cpython-312-aarch64-linux-gnu.so": "94292d64b4e56b6121960073e635c29c6a38effe90617de95210607e464ab850",
+}
+POLICIES = {
+    "stock": "c4da0235ef0ccb52b68a1560cb0ddc2a6ed9b30510a8f99d614740c0bf85863e",
+    "tp8-tuned": "c4ea982af9ea1ba18d04c474513edecbfde9aed8f008040b7f2c39735ece69dd",
+    "wide-exact-v2": "533a298ab508047896d07849ee9c9f38158ee1e25762edf9d106464f206f76a6",
+}
+PACKAGES = {"sglang": "sglang", "sgl_nvidia_mega": "sgl_nvidia_mega", "sgl_deep_gemm": "deep_gemm"}
+STRICT_RUNTIME = "SGLANG_ENABLE_ERGO_STRICT_RUNTIME"
+
+
+def runtime_env(baseline: bool) -> dict[str, str]:
+    expected = {} if baseline else {STRICT_RUNTIME: "1"}
+    if os.environ.get(STRICT_RUNTIME) != expected.get(STRICT_RUNTIME):
+        raise RuntimeError(f"Unexpected {STRICT_RUNTIME} for this server build")
+    return expected
+
 
 def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def verify_and_unpack(source: Path, output: Path) -> dict:
     manifest = json.loads((source / "manifest.json").read_text())
+    if not manifest["baseline"] and digest(source / "headers.tar.gz") != manifest["headers_sha256"]:
+        raise ValueError("DeepGEMM header archive checksum mismatch")
     for name in ("sglang", "sgl-nvidia-mega"):
         archive = source / f"{name}.tar.gz"
         metadata = manifest[name]
@@ -32,253 +64,237 @@ def verify_and_unpack(source: Path, output: Path) -> dict:
     return manifest
 
 
-def wheel_build(output: Path) -> dict[str, str]:
-    wheel_dir = output / "wheels"
-    pip = [sys.executable, "-m", "pip", "--isolated", "--disable-pip-version-check"]
+def wheel_build(
+    source: Path, work: Path, wheel_dir: Path, rust: Path, baseline: bool
+) -> list[Path]:
+    pip = [sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check"]
     offline = ["--no-index", "--no-deps", "--no-cache-dir"]
+    mega = work / "sgl-nvidia-mega"
+    projects = [work / "sglang/python", mega]
+    env = {**os.environ, "SOURCE_DATE_EPOCH": "1609459200", "SGLANG_BUILD_RUST_EXTS": "none"}
+    if not baseline:
+        projects.append(mega / "ergo_deepgemm")
+        env.update(
+            DG_BUILD_HEADERS=str(source / "headers.tar.gz"),
+            SGLANG_BUILD_RUST_EXTS="prebuilt",
+            SGLANG_PREBUILT_RUST_ROOT=str(rust),
+        )
     subprocess.run(
-        [
-            *pip,
-            "wheel",
-            *offline,
-            "--no-build-isolation",
-            "--wheel-dir",
-            wheel_dir,
-            output / "sglang/python",
-            output / "sgl-nvidia-mega",
-        ],
-        env={
-            **os.environ,
-            "SGLANG_BUILD_RUST_EXTS": "none",
-            "SOURCE_DATE_EPOCH": "1609459200",
-        },
+        [*pip, "wheel", *offline, "--no-build-isolation", "--wheel-dir", wheel_dir, *projects],
+        env=env,
         check=True,
     )
     wheels = sorted(wheel_dir.glob("*.whl"))
-    if len(wheels) != 2:
-        raise RuntimeError("Expected one runtime wheel and one kernel wheel")
+    expected = set(PACKAGES) - ({"sgl_deep_gemm"} if baseline else set())
+    if len(wheels) != len(expected) or {p.name.split("-")[0] for p in wheels} != expected:
+        raise RuntimeError(f"Unexpected server wheels: {wheels}")
+    runtime = work / "venv"
+    venv.EnvBuilder(symlinks=True, with_pip=False).create(runtime)
     subprocess.run(
-        [
-            *pip,
-            "install",
-            *offline,
-            "--no-compile",
-            "--target",
-            output / "site",
-            *wheels,
-        ],
+        [*pip, "--python", runtime / "bin/python3", "install", *offline, "--no-compile", *wheels],
         check=True,
     )
-    return {path.name: digest(path) for path in wheels}
+    return wheels
 
 
-def check_install(output: Path) -> dict[str, dict[str, int | str]]:
-    site = output / "site"
+def package_files(site: Path, package: str) -> dict[str, str]:
+    root = site / package
+    files = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symlink in {package}")
+        if path.is_file():
+            files[path.relative_to(site).as_posix()] = digest(path)
+    return files
+
+
+def receipt(members: dict[str, str]) -> dict[str, int | str]:
+    payload = json.dumps(members, sort_keys=True, separators=(",", ":")).encode()
+    return {"files": len(members), "sha256": hashlib.sha256(payload).hexdigest()}
+
+
+def check_install(site: Path, wheels: list[Path], rust: Path, baseline: bool) -> dict:
     result = {}
-    for path in sorted((output / "wheels").glob("*.whl")):
-        package = path.name.split("-", 1)[0]
-        members = {}
+    for path in wheels:
+        package = PACKAGES[path.name.split("-", 1)[0]]
+        members: dict[str, str] = {}
         with ZipFile(path) as archive:
             for entry in archive.infolist():
                 if entry.is_dir() or not entry.filename.startswith(package + "/"):
                     continue
                 name = entry.filename
-                installed = (site / name).resolve(strict=True)
-                installed.relative_to(site / package)
-                expected = hashlib.sha256(archive.read(entry)).hexdigest()
-                if name in members or digest(installed) != expected:
+                if name in members:
                     raise ValueError(f"Invalid installed file {name}")
-                members[name] = expected
-        files = {p.relative_to(site).as_posix() for p in (site / package).rglob("*") if p.is_file()}
-        if not members or files != members.keys():
+                members[name] = hashlib.sha256(archive.read(entry)).hexdigest()
+        if not members or package_files(site, package) != members:
             raise ValueError(f"Unexpected package contents for {package}")
-        payload = json.dumps(members, sort_keys=True, separators=(",", ":")).encode()
-        result[package] = {
-            "files": len(members),
-            "sha256": hashlib.sha256(payload).hexdigest(),
-        }
-    if set(result) != {"sglang", "sgl_nvidia_mega"}:
-        raise ValueError("Missing server package")
+        if package == "sglang":
+            # Only the unmodified upstream control lacks the prebuilt-ABI wheel mode.
+            if baseline:
+                for name in RUST:
+                    shutil.copy2(rust.parent / name, site / name)
+                    members[name] = digest(site / name)
+            if any(members.get(name) != sha for name, sha in RUST.items()):
+                raise ValueError("Rust ABI dependencies do not match the pinned image")
+        result[package] = receipt(members)
     return result
 
 
-def supply_extensions(site: Path) -> dict[str, str]:
-    # Unchanged Rust extensions are ABI dependencies supplied by the pinned ARM64 image.
-    original = Path("/sgl-workspace/sglang/python")
-    paths = sorted((original / "sglang/srt/rust_extensions").glob("*.so"))
-    paths.extend((original / "sglang/srt/mem_cache/rust_tree_core").glob("*.so"))
-    if len(paths) != 4:
-        raise RuntimeError(f"Unexpected Rust extension set in image: {paths}")
-    result = {}
-    for path in paths:
-        rel = path.relative_to(original)
-        shutil.copy2(path, site / rel)
-        result[str(rel)] = digest(site / rel)
-    return result
+def build(source: Path, work: Path, output: Path, rust: Path) -> None:
+    for path in (work, output):
+        path.mkdir(parents=True, exist_ok=True)
+        if any(path.iterdir()):
+            raise FileExistsError(f"Use an empty directory: {path}")
+    if (
+        os.environ["SGLANG_BUILD_COMMIT"] != IMAGE_COMMIT
+        or sys.version_info[:2] != (3, 12)
+        or platform.machine() != "aarch64"
+    ):
+        raise ValueError("Unexpected base image")
+    manifest = verify_and_unpack(source, work)
+    baseline = manifest["baseline"]
+    runtime = runtime_env(baseline)
+    konly = None if baseline else digest(work / "sglang/python" / KONLY_SOURCE)
+    wheels = wheel_build(source, work, output / "wheels", rust, baseline)
+    site = work / "venv/lib/python3.12/site-packages"
+    installed = check_install(site, wheels, rust, baseline)
+    if not baseline and digest(site / KONLY_SOURCE) != konly:
+        raise ValueError("Installed K-only JIT source differs from the SGLang archive")
+    # A nested venv cannot inherit another venv via --system-site-packages. Add
+    # dependency paths only, without processing the image's editable .pth hooks.
+    image_site = Path(sysconfig.get_path("purelib"))
+    deps = [image_site / "nvidia_cutlass_dsl/dsl_packages", image_site]
+    if baseline:
+        deps.insert(0, Path("/dg"))
+    if not all(p.is_dir() and p.is_absolute() for p in deps):
+        raise ValueError(f"Missing image dependencies: {deps}")
+    (site / "image-dependencies.pth").write_text("".join(f"{p}\n" for p in deps))
+    metadata = {
+        "source": manifest,
+        "runtime_env": runtime,
+        "image_sglang": IMAGE_COMMIT,
+        "image_dependencies": list(map(str, deps)),
+        "python": sys.version,
+        "wheels": {p.name: digest(p) for p in wheels},
+        "package_files": installed,
+        "konly_sha256": konly,
+        "rust_from_image": RUST,
+        "build_script_sha256": digest(Path(__file__)),
+    }
+    (output / "build.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    archive = output / "server.tar"
+    with tarfile.open(archive, "x") as tar:
+        tar.add(work / "venv", "venv")
+        tar.add(output / "build.json", "build.json")
+        if not baseline:
+            tar.add(work / "sgl-nvidia-mega/test_ergo_install.py", "test_ergo_install.py")
+    (output / "server.sha256").write_text(f"{digest(archive)}  server.tar\n")
 
 
-def apply_diff(original: str, hunks: list[tuple[int, list[str], list[str]]]) -> str:
-    """Apply unified-diff hunks at their exact positions."""
-    lines = original.splitlines(keepends=True)
-    result: list[str] = []
-    cursor = 0
-    for start, old, new in hunks:
-        at = start - 1 if old else start
-        if at < cursor or lines[at : at + len(old)] != old:
-            raise ValueError(f"DeepGEMM hunk at line {start} does not apply")
-        result += lines[cursor:at] + new
-        cursor = at + len(old)
-    return "".join(result + lines[cursor:])
+def verify(runtime: Path, report: Path, *, cpu_only: bool) -> None:
+    data = json.loads((runtime / "build.json").read_text())
+    if (
+        data["build_script_sha256"] != digest(Path(__file__))
+        or data["runtime_env"] != runtime_env(data["source"]["baseline"])
+        or os.environ["SGLANG_BUILD_COMMIT"] != data["image_sglang"]
+        or data["image_sglang"] != IMAGE_COMMIT
+        or sys.version != data["python"]
+        or Path(sys.prefix) != runtime / "venv"
+    ):
+        raise RuntimeError("Builder, image or Python environment changed")
+    site = Path(sysconfig.get_path("purelib"))
+    site.relative_to(runtime / "venv")
+    if any("__editable__" in entry for entry in sys.path):
+        raise RuntimeError("Editable package finder in serving environment")
+    for name, expected in data["package_files"].items():
+        if receipt(package_files(site, name)) != expected:
+            raise RuntimeError(f"Installed {name} differs from build")
+    data["versions"] = {}
+    for wheel in data["wheels"]:
+        dist, version = wheel.split("-")[:2]
+        package = importlib.metadata.distribution(dist)
+        if package.version != version or package.locate_file("").resolve() != site.resolve():
+            raise RuntimeError(f"Stale distribution: {dist}")
+        data["versions"][dist] = package.version
+    if not data["source"]["baseline"]:
+        result = subprocess.check_output(
+            [sys.executable, "-IB", runtime / "test_ergo_install.py"], text=True
+        )
+        data["mega_check"] = json.loads(result.splitlines()[-1])
+        if data["mega_check"]["policies"] != POLICIES:
+            raise RuntimeError("Wrong native DeepGEMM policy digests")
+        if data["mega_check"]["prims_ts"] != PRIMS_SHA256:
+            raise RuntimeError("Wrong Prims-TS kernel digest")
+    data["venv"] = sys.prefix
+    if cpu_only:
+        # FlashInfer needs the driver. Check resolution here, actual imports on each GPU host.
+        data["package_origins"] = {}
+        for name in data["package_files"]:
+            spec = importlib.util.find_spec(name)
+            if not spec or not spec.origin:
+                raise RuntimeError(f"Missing installed package: {name}")
+            path = Path(spec.origin).resolve(strict=True)
+            path.relative_to(site / name)
+            data["package_origins"][name] = str(path)
+    else:
+        check_imports(data, site)
+    with report.open("x") as stream:
+        json.dump(data, stream, indent=2)
+        stream.write("\n")
 
 
-def parse_diff(text: str) -> dict[str, list[tuple[int, list[str], list[str]]]]:
-    files: dict[str, list[tuple[int, list[str], list[str]]]] = {}
-    lines = text.splitlines(keepends=True)
-    current = None
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if line.startswith("--- ") and lines[i + 1].startswith("+++ "):
-            old, new = (s[4:].split("\t")[0].strip() for s in lines[i : i + 2])
-            name = (old if new == "/dev/null" else new).removeprefix("a/").removeprefix("b/")
-            if name.startswith("/") or ".." in name.split("/") or new == "/dev/null":
-                raise ValueError(f"Unsupported DeepGEMM path {name}")
-            current = files.setdefault(name, [])
-            i += 2
-            continue
-        match = re.match(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", line)
-        i += 1
-        if not match:
-            continue
-        if current is None:
-            raise ValueError("Hunk before file header")
-        left, right = (int(n) if n is not None else 1 for n in match.group(2, 3))
-        old_lines: list[str] = []
-        new_lines: list[str] = []
-        while left or right:
-            tag, body = lines[i][:1], lines[i][1:]
-            i += 1
-            if i < len(lines) and lines[i].startswith("\\"):
-                body = body.rstrip("\n")
-                i += 1
-            if tag not in (" ", "-", "+"):
-                raise ValueError("Malformed DeepGEMM hunk")
-            if tag != "+":
-                old_lines.append(body)
-                left -= 1
-            if tag != "-":
-                new_lines.append(body)
-                right -= 1
-        current.append((int(match[1]), old_lines, new_lines))
-    return files
-
-
-def overlay_deepgemm(output: Path, overlay: dict, source: Path = Path("/dg/deep_gemm")) -> dict:
-    """Patch a private copy of the image's DeepGEMM between pinned file digests."""
-    files = parse_diff(overlay["diff"])
-    if set(files) != set(overlay["files"]):
-        raise ValueError("DeepGEMM diff and pinned files disagree")
-    target = output / "dg" / "deep_gemm"
-    shutil.copytree(source, target)
-    for path in [target, *target.rglob("*")]:
-        if not path.is_symlink():
-            path.chmod(path.stat().st_mode | 0o200)
-    for name, hunks in files.items():
-        pins = overlay["files"][name]
-        path = target / name
-        before = digest(path) if path.exists() else None
-        if before != pins["original"]:
-            raise ValueError(f"DeepGEMM source mismatch for {name}")
-        text = path.read_bytes().decode() if before else ""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(apply_diff(text, hunks).encode())
-        if digest(path) != pins["installed"]:
-            raise ValueError(f"Unexpected DeepGEMM output for {name}")
-    return {"name": overlay["name"], "files": overlay["files"]}
-
-
-def selected_overlay(config: Path | None, role: str) -> dict | None:
-    if config is None:
-        return None
-    return json.loads(config.read_bytes())["official"].get("ergo_deepgemm", {}).get(role)
+def check_imports(data: dict, site: Path) -> None:
+    modules = (
+        *data["package_files"],
+        "sglang.srt.models.ergo",
+        "sglang.srt.layers.moe.ergo_mega_moe",
+    )
+    data["imports"] = {}
+    for name in modules:
+        path = Path(importlib.import_module(name).__file__).resolve(strict=True)
+        path.relative_to(site / name.partition(".")[0])
+        data["imports"][name] = str(path)
+    environ = importlib.import_module("sglang.srt.environ")
+    envs = environ.envs
+    data["draft_options"] = {
+        "fp8_nextn_moe": envs.SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE.get(),
+        "greedy_draft": envs.SGLANG_DSPARK_USE_GREEDY_DRAFT.get(),
+    }
+    if any(value is not False for value in data["draft_options"].values()):
+        raise RuntimeError("Unexpected draft precision or sampling configuration")
+    if not data["source"]["baseline"]:
+        if (
+            envs.SGLANG_ENABLE_ERGO_STRICT_RUNTIME.get() is not True
+            or environ.ERGO_STRICT_RUNTIME is not True
+        ):
+            raise RuntimeError("SGLang was not imported in strict runtime mode")
+        planner = importlib.import_module("sglang.srt.layers.attention.trtllm_mha_prims_ts_early")
+        prims = planner.packaged_decode()
+        path = Path(prims.__file__).resolve(strict=True)
+        path.relative_to(site / "sgl_nvidia_mega")
+        if prims.kernel_digest() != data["mega_check"]["prims_ts"]:
+            raise RuntimeError("SGLang loaded a different Prims-TS implementation")
+        data["imports"][prims.__name__] = str(path)
 
 
 def main() -> None:
-    # Wheel ZIP entries include permissions of generated files.
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("source", type=Path)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--config", type=Path, help="Rendered reference of this deployment")
-    parser.add_argument("--role", default="agg")
+    commands = parser.add_subparsers(dest="action", required=True)
+    package = commands.add_parser("build")
+    package.add_argument("source", type=Path)
+    package.add_argument("work", type=Path)
+    package.add_argument("output", type=Path)
+    package.add_argument("--rust-root", required=True, type=Path)
+    check = commands.add_parser("verify")
+    check.add_argument("runtime", type=Path)
+    check.add_argument("report", type=Path)
+    check.add_argument("--cpu-only", action="store_true", help="Build preflight, not launch proof")
     args = parser.parse_args()
-    output = args.output.resolve()
-    output.mkdir(parents=True)
-    manifest = verify_and_unpack(args.source, output)
-    site = output / "site"
-    wheels = wheel_build(output)
-    package_files = check_install(output)
-    rust = supply_extensions(site)
-    # /dg contains the image's Ergo-specific DeepGEMM build.
-    updates = {
-        "PYTHONPATH": f"{site}:/dg",
-        "SGLANG_BUILD_COMMIT": manifest["sglang"]["commit"],
-        "SGL_NVIDIA_MEGA_COMMIT": manifest["sgl-nvidia-mega"]["commit"],
-        "SGLANG_CACHE_DIR": str(output / "cache"),
-    }
-    overlay = selected_overlay(args.config, args.role)
-    deepgemm = None
-    if overlay is not None:
-        if "SGLANG_DG_CACHE_DIR" in os.environ:
-            raise ValueError("Unexpected DeepGEMM cache override")
-        deepgemm = overlay_deepgemm(output, overlay)
-        updates.update(
-            PYTHONPATH=f"{site}:{output / 'dg'}",
-            DG_JIT_CACHE_DIR=str(output / "cache" / "deep_gemm"),
-        )
-        module = subprocess.check_output(
-            [sys.executable, "-B", "-c", "import torch\nimport deep_gemm\nprint(deep_gemm.__file__)"],
-            env={**os.environ, **updates},
-            text=True,
-        ).splitlines()[-1]
-        if Path(module).resolve(strict=True).parent != output / "dg" / "deep_gemm":
-            raise RuntimeError("DeepGEMM resolved outside the private build")
-    check = subprocess.check_output(
-        [
-            sys.executable,
-            "-B",
-            "-c",
-            """
-import json
-import sglang
-import sgl_nvidia_mega
-import sglang.srt.models.ergo as ergo
-import sglang.srt.layers.moe.ergo_mega_moe as moe
-print(json.dumps({m.__name__: m.__file__ for m in (sglang, sgl_nvidia_mega, ergo, moe)}))
-""",
-        ],
-        env={**os.environ, **updates},
-        text=True,
-    )
-    imports = json.loads(check.splitlines()[-1])
-    for path in imports.values():
-        Path(path).resolve(strict=True).relative_to(site)
-    receipt = {
-        "source": manifest,
-        "image_sglang": os.environ["SGLANG_BUILD_COMMIT"],
-        "python": sys.version,
-        "wheels": wheels,
-        "package_files": package_files,
-        "rust_from_image": rust,
-        "imports": imports,
-        "build_script_sha256": digest(Path(__file__)),
-    }
-    if deepgemm is not None:
-        receipt["deepgemm"] = deepgemm
-    (output / "build.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    (output / "env.sh").write_text(
-        "".join(f"export {key}={shlex.quote(value)}\n" for key, value in updates.items())
-    )
+    if args.action == "build":
+        build(args.source.resolve(), args.work.resolve(), args.output.resolve(), args.rust_root)
+    else:
+        verify(args.runtime.resolve(), args.report, cpu_only=args.cpu_only)
 
 
 if __name__ == "__main__":

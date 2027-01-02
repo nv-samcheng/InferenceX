@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from render import POINT, resolve, superseded
+from render import POINT, for_mode, resolve, superseded
 from server import mode_env, simulation
 
 HERE = Path(__file__).resolve().parent
@@ -60,8 +60,8 @@ class RecipeTest(unittest.TestCase):
                 block = changed["official"]["roles"]["agg"]["args"]["speculative-dspark-block-size"]
                 self.assertEqual(changed["golden_acceptance_length"], GOLDEN[block])
                 for mode in ("native", "agentx"):
-                    a = mode_env(dict(control, ergo_mode=mode), mode, "192.0.2.1")
-                    b = mode_env(dict(changed, ergo_mode=mode), mode, "192.0.2.1")
+                    a = mode_env(for_mode(control, mode), mode, "192.0.2.1")
+                    b = mode_env(for_mode(changed, mode), mode, "192.0.2.1")
                     self.assertEqual(b.pop("SGLANG_OPT_ERGO_PE_T16"), "1")
                     self.assertEqual(a, b)
 
@@ -75,8 +75,12 @@ class RecipeTest(unittest.TestCase):
             a, b = [resolve(IX, name, points[name], "0" * 40) for name in (control, treatment)]
             self.assertEqual(a["example_argv"], b["example_argv"])
             self.assertEqual(a["golden_acceptance_length"], b["golden_acceptance_length"])
-            self.assertEqual(a["official"]["roles"]["agg"]["args"], b["official"]["roles"]["agg"]["args"])
-            self.assertNotEqual(a["client_env"]["RECIPE_FINGERPRINT"], b["client_env"]["RECIPE_FINGERPRINT"])
+            self.assertEqual(
+                a["official"]["roles"]["agg"]["args"], b["official"]["roles"]["agg"]["args"]
+            )
+            self.assertNotEqual(
+                a["client_env"]["RECIPE_FINGERPRINT"], b["client_env"]["RECIPE_FINGERPRINT"]
+            )
 
     def test_one_client_persistent_experts(self) -> None:
         points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
@@ -223,7 +227,7 @@ class RecipeTest(unittest.TestCase):
                 block = args["speculative-dspark-block-size"]
                 self.assertEqual(cfg["golden_acceptance_length"], GOLDEN[block])
                 timed = mode_env(cfg, "agentx", "192.0.2.1")
-                native = mode_env(dict(cfg, ergo_mode="native"), "native", "192.0.2.1")
+                native = mode_env(for_mode(cfg, "native"), "native", "192.0.2.1")
                 self.assertFalse(simulation(native))
                 self.assertEqual(
                     native, {k: v for k, v in timed.items() if k not in simulation(timed)}
@@ -267,8 +271,7 @@ class RecipeTest(unittest.TestCase):
         base = resolve(IX, point, points[point], "0" * 40)
         for mode in ("agentx", "native"):
             for field in ("environment", "argument", "client", "missing"):
-                cfg = copy.deepcopy(base)
-                cfg["ergo_mode"] = mode
+                cfg = for_mode(copy.deepcopy(base), mode)
                 role = cfg["official"]["roles"]["agg"]
                 if field == "environment":
                     role["env"]["SGLANG_OPT_BQV_VERIFY"] = "0"

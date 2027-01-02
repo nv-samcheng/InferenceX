@@ -29,6 +29,8 @@ HERE = Path(__file__).resolve().parent
 require, publish, utc = common.require, common.publish, common.utc
 WORKER_PORT, ROUTER_PORT, STORE_PORT, STORE_METRICS = 30000, 8000, 50051, 9003
 SGL_ROUTER = "/opt/sglang/bin/sgl-router"
+SGL_ROUTER_VERSION = "sgl-router 0.1.0"
+SGL_ROUTER_SHA256 = "dfad5d087a58f02d8c90c1ac5e90bfe286b387c16b77762495088fd40a1279e0"
 BUCKETS = "router-buckets.json"
 
 
@@ -259,7 +261,7 @@ def verify(run: Path, mode: str) -> Json:
         flag(first["argv"], "speculative-draft-model-path"),
     )
     source = read(run / "build-0.json")["source"]
-    overlays = cfg["official"].get("ergo_deepgemm", {})
+    policies = cfg["official"].get("ergo_deepgemm", {})
     for rank in range(count):
         name = f"server-rank{rank}"
         spec, started = read(run / f"{name}.json"), read(run / f"{name}.started.json")
@@ -270,12 +272,12 @@ def verify(run: Path, mode: str) -> Json:
         require(receipt["source"] == source, "server ranks used different sources")
         require(started["build"] == proof == spec["build"], "rank build evidence mismatch")
         require(
-            all(spec["infrastructure"][k] == proof[k] for k in common.BUILD_KEYS),
+            all(spec["infrastructure"][k] == v for k, v in proof.items()),
             "launch commit",
         )
-        overlay = common.deepgemm_proof(receipt, overlays.get(spec["role"]))
+        selected = common.deepgemm_proof(receipt, policies.get(spec["role"]), spec["env"])
         require(
-            overlay == spec.get("deepgemm", {}) == started.get("deepgemm", {}),
+            selected == spec.get("deepgemm", {}) == started.get("deepgemm", {}),
             "DeepGEMM evidence",
         )
         require(
@@ -334,8 +336,15 @@ def verify(run: Path, mode: str) -> Json:
     )
     if plan["kind"] != "sgl-router":
         require(router["sha256"] == plan["sha256"], "router code mismatch")
-    elif "buckets" in plan:
-        require(read(run / BUCKETS) == plan["buckets"], "router buckets mismatch")
+        require(router["version"] == cfg["infx_revision"], "wrong Python router revision")
+    else:
+        require(
+            router["version"] == SGL_ROUTER_VERSION
+            and router["sha256"] == {"sgl-router": SGL_ROUTER_SHA256},
+            "wrong sgl-router executable",
+        )
+        if "buckets" in plan:
+            require(read(run / BUCKETS) == plan["buckets"], "router buckets mismatch")
     return dict(
         point=cfg["key"],
         mode=mode,
@@ -459,6 +468,7 @@ def start_router(
         "FLEET_RUN": str(run),
     }
     if plan["kind"] != "sgl-router":
+        version = cfg["infx_revision"]
         files = [HERE / argv[3]]
         if plan["kind"] == "pool":
             files.append(HERE / f"fleet/policies/{plan['policy']}.py")
@@ -466,13 +476,20 @@ def start_router(
         command = [sys.executable, *argv[1:3], str(files[0]), *argv[4:]]
     else:
         sums = {"sgl-router": digest(Path(SGL_ROUTER))}
+        version = subprocess.check_output([SGL_ROUTER, "--version"], text=True).strip()
+        require(
+            version == SGL_ROUTER_VERSION and sums["sgl-router"] == SGL_ROUTER_SHA256,
+            "sgl-router differs from the reference image",
+        )
         command = argv
         if "buckets" in plan:
             (run / BUCKETS).write_text(json.dumps(plan["buckets"]))
     proc = spawn(command, run / "router.log", cwd=run, env=env)
     publish(
         run / "router.json",
-        dict(argv=argv, sha256=sums, pid=proc.pid, hostname=host, slurm_job_id=job),
+        dict(
+            argv=argv, version=version, sha256=sums, pid=proc.pid, hostname=host, slurm_job_id=job
+        ),
     )
 
     def up() -> bool:
@@ -649,11 +666,10 @@ def serve(opt: argparse.Namespace) -> None:
             "wrong builder",
         )
         spec["build"] = common.build_proof(run, rank, cfg["infx_revision"])
-        overlay = common.deepgemm_proof(
-            receipt, cfg["official"].get("ergo_deepgemm", {}).get(spec["role"])
-        )
-        if overlay:
-            spec["deepgemm"] = overlay
+        policy = cfg["official"].get("ergo_deepgemm", {}).get(spec["role"])
+        selected = common.deepgemm_proof(receipt, policy, spec["env"])
+        if selected:
+            spec["deepgemm"] = selected
         store = store_argv(cfg, layout, rank)
         if store:
             spec["store"] = store
@@ -661,8 +677,7 @@ def serve(opt: argparse.Namespace) -> None:
             "HF_HUB_OFFLINE",
             "HOME",
             "TMPDIR",
-            "XDG_CACHE_HOME",
-            *common.BUILD_KEYS,
+            *common.BUILD_ENV,
             "CUDA_VERSION",
             "CUDA_VISIBLE_DEVICES",
         )

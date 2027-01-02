@@ -107,7 +107,7 @@ def module(path: Path) -> Any:
 
 def role_spec(name: str, spec: Json, base: Json) -> Json:
     check(
-        set(spec) <= {"base", "workers", "args", "env", "deepgemm"},
+        set(spec) <= {"base", "workers", "args", "env", "deepgemm", "retraction-bytes-per-rank"},
         f"unknown {name} setting",
     )
     check(
@@ -248,7 +248,7 @@ def variant_spec(name: str, spec: Json, base: Json, role: Json) -> Json:
     other = role_spec(name, merged, base)
     render.check_combinations(other, spec.get("deepgemm"))
     if "deepgemm" in spec:
-        render.deepgemm_overlay(spec["deepgemm"], other["env"])
+        render.deepgemm_policy(spec["deepgemm"], other["env"])
     check_borrowing({name: other}, {name: spec["workers"]})
     check(other != role, "the variant equals the other workers")
     check(
@@ -371,7 +371,7 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
     )
     disagg = names != ["agg"]
     catalog = yaml.safe_load((HERE / CATALOG).read_text())
-    bases, roles, overlays, variant = {}, {}, {}, None
+    bases, roles, policies, variant = {}, {}, {}, None
     for name in names:
         full = spec = patch["roles"][name]
         if "variant" in spec:
@@ -383,7 +383,7 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
         if "variant" in full:
             variant = variant_spec(name, full, bases[name], roles[name])
         if "deepgemm" in spec:
-            overlays[name] = render.deepgemm_overlay(spec["deepgemm"], roles[name]["env"])
+            policies[name] = render.deepgemm_policy(spec["deepgemm"], roles[name]["env"])
     check(
         len({r["args"]["speculative-dspark-block-size"] for r in roles.values()}) == 1,
         "every role needs the same DSpark depth",
@@ -426,12 +426,15 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
     )
     official["ergo_fleet"] = fleet
     official.pop("ergo_deepgemm", None)
-    if overlays:
-        official["ergo_deepgemm"] = overlays
+    if policies:
+        official["ergo_deepgemm"] = policies
 
     env.pop("RECIPE_FINGERPRINT")
     env.update(DISAGG="true" if disagg else "false", CONC=conc, CONC_LIST=conc)
-    endpoints, total, dram, label = {}, 0, 0.0, []
+    # A short grace can cancel long responses issued near the end of the send window.
+    env["AIPERF_BENCHMARK_GRACE_PERIOD"] = "600"
+    endpoints, total, label = {}, 0, []
+    host_gb = store_gib = 0.0
     for prefix in ("PREFILL", "DECODE"):
         name = prefix.lower() if disagg else "agg"
         a = roles[name]["args"]
@@ -455,8 +458,21 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
         )
         if a.get("enable-hierarchical-cache"):
             check("hicache-size" in a, f"{name}: state hicache-size explicitly")
-            dram += host_pool_gb(roles[name]) * tp * count
-        dram += fleet.get("kvstore", {}).get("gib_per_rank", {}).get(name, 0) * tp * count
+            host_gb += host_pool_gb(roles[name]) * tp * count
+        backup = patch["roles"][name].get("retraction-bytes-per-rank")
+        ratio_backup = (
+            name == "decode"
+            and not a.get("enable-hierarchical-cache")
+            and not a.get("disaggregation-decode-enable-radix-cache")
+            and a.get("hicache-ratio", 0) > 0
+        )
+        if backup is not None or ratio_backup:
+            check(
+                ratio_backup and type(backup) is int and backup > 0,
+                "declare measured retraction-bytes-per-rank for ratio-based decode backup",
+            )
+            host_gb += backup * tp * count / 1e9
+        store_gib += fleet.get("kvstore", {}).get("gib_per_rank", {}).get(name, 0) * tp * count
         dp = f" DP{a['attn-dp-size']}" if a.get("attn-dp-size", 1) > 1 else ""
         shape = f"TP{tp}{dp} EP{a['expert-parallel-size']}"
         if variant:
@@ -473,15 +489,20 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
         env.pop(key, None)
     bench["env"].pop("KV_OFFLOAD_DRAM_SIZE", None)
     env["KV_OFFLOADING"] = "none"
-    if dram:
+    if host_gb or store_gib:
         backend = "mooncake" if "kvstore" in fleet else "hicache"
+        # HiCache takes decimal GB, while the Mooncake providers allocate binary GiB.
+        if not host_gb and store_gib.is_integer():
+            size = f"{int(store_gib)}GiB"
+        else:
+            size = f"{round(host_gb + store_gib * (1 << 30) / 1e9)}GB"
         env.update(
             KV_OFFLOADING="dram",
             KV_OFFLOAD_BACKEND=backend,
             KV_OFFLOAD_BACKEND_METADATA=json.dumps({"name": backend}),
-            KV_OFFLOAD_DRAM_SIZE=f"{round(dram)}GB",
+            KV_OFFLOAD_DRAM_SIZE=size,
         )
-        bench["env"]["KV_OFFLOAD_DRAM_SIZE"] = env["KV_OFFLOAD_DRAM_SIZE"]
+        bench["env"]["KV_OFFLOAD_DRAM_SIZE"] = size
     placement = patch.get("client", "dedicated")
     check(placement in ("dedicated", "colocated"), "unknown client placement")
     dedicated = placement == "dedicated"

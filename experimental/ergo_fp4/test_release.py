@@ -1,28 +1,22 @@
-"""Checks for reviewed overrides, DeepGEMM overlays and qualification."""
-
 import copy
-import difflib
-import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from zipfile import ZipFile
 
 import build_server
+import offload
 import qualify
 import render
 import yaml
-from server import deepgemm_proof, mode_env
+from server import deepgemm_proof
 from test_compare import fixture
 
 HERE = Path(__file__).resolve().parent
 IX = HERE.parents[1] / "inferencex-e2e"
 REV = "0" * 40
-
-
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 class Scratch(unittest.TestCase):
@@ -32,89 +26,32 @@ class Scratch(unittest.TestCase):
         self.dir = Path(tmp.name)
 
 
-class OverlayTest(Scratch):
-    def setUp(self) -> None:
-        super().setUp()
-        self.source = self.dir / "image"
-        (self.source / "include").mkdir(parents=True)
-        old = "".join(f"line {i}\n" for i in range(40))
-        new = old.replace("line 5\n", "five\nextra\n").replace("line 30\n", "")
-        (self.source / "include/k.cuh").write_text(old)
-        diff = "".join(
-            difflib.unified_diff(
-                old.splitlines(True),
-                new.splitlines(True),
-                "a/include/k.cuh",
-                "b/include/k.cuh",
-            )
-        )
-        pins = {"original": sha(old.encode()), "installed": sha(new.encode())}
-        self.overlay = {"name": "t", "files": {"include/k.cuh": pins}, "diff": diff}
-        self.new = new
+class PackageTest(Scratch):
+    def test_native_package_name_and_header_integrity(self) -> None:
+        wheel = self.dir / "sgl_deep_gemm-1.0-cp312-cp312-linux_aarch64.whl"
+        header = "deep_gemm/include/kernel.cuh"
+        with ZipFile(wheel, "w") as z:
+            z.writestr(header, b"native kernel")
+            z.writestr("sgl_deep_gemm-1.0.dist-info/METADATA", b"")
+        site = self.dir / "site"
+        with ZipFile(wheel) as z:
+            z.extractall(site)
+        installed = build_server.check_install(site, [wheel], self.dir, False)
+        self.assertEqual(installed["deep_gemm"]["files"], 1)
+        (site / header).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "package contents"):
+            build_server.check_install(site, [wheel], self.dir, False)
 
-    def test_apply(self) -> None:
-        receipt = build_server.overlay_deepgemm(
-            self.dir / "out", self.overlay, self.source
-        )
-        self.assertEqual(
-            (self.dir / "out/dg/deep_gemm/include/k.cuh").read_text(), self.new
-        )
-        self.assertIn("line 5\n", (self.source / "include/k.cuh").read_text())
-        build = {
-            "imports": {"sglang": "/w/b/site/sglang/__init__.py"},
-            "deepgemm": receipt,
-        }
-        env = deepgemm_proof(build, self.overlay)
-        self.assertEqual(env["PYTHONPATH"], "/w/b/site:/w/b/dg")
-        with self.assertRaisesRegex(ValueError, "unexpected"):
-            deepgemm_proof(build, None)
+    def test_native_dispatch_must_match_receipt(self) -> None:
+        env = {"SGLANG_OPT_ERGO_MEGA_MOE_DP": "broadcast", "SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M": "19"}
+        policy = render.deepgemm_policy("wide-exact-v2", env)
+        build = {"mega_check": {"policies": {"wide-exact-v2": "0" * 64, "tp8-tuned": "1" * 64}}}
+        tune = {"SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE": "1"}
+        self.assertEqual(deepgemm_proof(build, None, tune)["name"], "tp8-tuned")
         with self.assertRaisesRegex(ValueError, "mismatch"):
-            deepgemm_proof({"imports": build["imports"]}, self.overlay)
-
-    def test_pins(self) -> None:
-        for i, side in enumerate(("original", "installed")):
-            bad = copy.deepcopy(self.overlay)
-            bad["files"]["include/k.cuh"][side] = "0" * 64
-            with self.assertRaises(ValueError):
-                build_server.overlay_deepgemm(self.dir / f"o{i}", bad, self.source)
-        with self.assertRaises(ValueError):
-            build_server.parse_diff("--- a/../x\n+++ b/../x\n")
-
-    def test_committed_overlays(self) -> None:
-        table = json.loads((HERE / "deepgemm/overlays.json").read_text())
-        for name, entry in table.items():
-            with self.subTest(name=name):
-                overlay = render.deepgemm_overlay(name, entry["requires"])
-                self.assertEqual(
-                    set(build_server.parse_diff(overlay["diff"])), set(entry["files"])
-                )
-                with self.assertRaises(ValueError):
-                    render.deepgemm_overlay(name, {})
-
-    def test_selection_changes_fingerprint(self) -> None:
-        points = yaml.safe_load((HERE / "test_fixtures.yaml").read_text())
-        base = points["tp8c16pgivshortprexor"]
-        plain = render.resolve(IX, "tp8c18x", base, REV)
-        tuned = render.resolve(
-            IX, "tp8c18x", {**base, "deepgemm": "split-hints-e320"}, REV
-        )
-        self.assertNotEqual(
-            plain["client_env"]["RECIPE_FINGERPRINT"],
-            tuned["client_env"]["RECIPE_FINGERPRINT"],
-        )
-        mode_env(tuned, "agentx", "192.0.2.1")
-        path = self.dir / "ref.json"
-        path.write_text(json.dumps(tuned))
-        self.assertEqual(
-            build_server.selected_overlay(path, "agg")["name"], "split-hints-e320"
-        )
-        with self.assertRaises(ValueError):
-            render.resolve(
-                IX,
-                "tp8c18x",
-                {**points["tp8c16pgivshortpre"], "deepgemm": "split-hints-e320"},
-                REV,
-            )
+            deepgemm_proof(build, policy, env)
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            deepgemm_proof(build, policy, {**env, **tune})
 
 
 class ReviewedTest(Scratch):
@@ -128,9 +65,7 @@ class ReviewedTest(Scratch):
             cfg = render.resolve(IX, "tp8c9x", {**patch, "env": {"SGLANG_X": "3"}}, REV)
             self.assertEqual(cfg["official"]["roles"]["agg"]["env"]["SGLANG_X"], "3")
             with self.assertRaisesRegex(ValueError, "unreviewed"):
-                render.resolve(
-                    IX, "tp8c9x", {**patch, "args": {"max-prefill-tokens": 1}}, REV
-                )
+                render.resolve(IX, "tp8c9x", {**patch, "args": {"max-prefill-tokens": 1}}, REV)
         with (
             self.table("args: {}\nenv: {}\n"),
             self.assertRaisesRegex(ValueError, "unsupported"),
@@ -143,6 +78,7 @@ class ReviewedTest(Scratch):
             "args: {speculative-draft-window-size: any}",
             "env: {SGLANG_SIMULATE_ACC_LEN: any}",
             "env: {SGLANG_RAGGED_VERIFY_MODE: any}",
+            "env: {SGLANG_ENABLE_ERGO_STRICT_RUNTIME: any}",
         ):
             with (
                 self.subTest(text=text),
@@ -201,10 +137,10 @@ class ReviewedTest(Scratch):
             with self.subTest(env=env), self.assertRaises(ValueError):
                 render.check_combinations({"args": args, "env": env})
         wide = {"tensor-parallel-size": 16, "expert-parallel-size": 16, "attn-dp-size": 2}
-        render.check_combinations({"args": wide, "env": {}}, "wide-ep-group")
+        render.check_combinations({"args": wide, "env": {}}, "wide-exact-v2")
         wide["attn-dp-size"] = 4
-        with self.assertRaisesRegex(ValueError, "wide-ep-group"):
-            render.check_combinations({"args": wide, "env": {}}, "wide-ep-group")
+        with self.assertRaisesRegex(ValueError, "attention groups"):
+            render.check_combinations({"args": wide, "env": {}}, "wide-exact-v2")
 
     def test_added_combinations(self) -> None:
         args = {
@@ -258,9 +194,7 @@ class ReviewedTest(Scratch):
         render.reviewed()
 
 
-def log(
-    seconds: float = 3600, cancelled: int = 3, sent: int = 4803, grace: bool = True
-) -> str:
+def log(seconds: float = 3600, cancelled: int = 3, sent: int = 4803, grace: bool = True) -> str:
     start = 10**18
     stop = start + int(seconds * 1e9)
     return (
@@ -286,6 +220,91 @@ def counters(requests: int, tokens: int, steps: int, engine: str = "unified") ->
 
 
 class QualifyTest(Scratch):
+    def test_decode_retraction(self) -> None:
+        log = self.dir / "server.log"
+        role = {"args": {"tensor-parallel-size": 16, "attn-dp-size": 2}, "env": {}}
+        lines = [
+            f"[DP1 TP{i} EP{i} PID123] Allocating {pool} hierarchical KV host pool: {n} tokens\n"
+            for i in range(8, 12)
+            for pool, n in (("full", 1161856), ("swa", 2240), ("draft", 1161856))
+        ]
+        log.write_text("".join(lines))
+        size, local, balance = offload.host_pools(log, 2, role, 7788363776)
+        self.assertEqual((size, local, balance), (31153455104, 31.153455104, 0.0))
+        with self.assertRaisesRegex(ValueError, "retraction"):
+            offload.host_pools(log, 2, role, 7788363775)
+        log.write_text("".join(lines[:-1]))
+        with self.assertRaisesRegex(ValueError, "KV pools"):
+            offload.host_pools(log, 2, role, 7788363776)
+
+    def test_drain_accounting(self) -> None:
+        stop = 10**18 + 177
+        stats = dict(
+            send_ns=[stop - 3600 * 10**9, stop],
+            end_ns=stop + 50 * 10**9,
+            timer_drift_ns=0,
+            grace_period_timeout=False,
+            sent=1,
+            completed=1,
+            cancelled=0,
+            errors=0,
+        )
+        record = dict(
+            request_start_ns=stop - 10**9, request_end_ns=stop + 45 * 10**9, was_cancelled=False
+        )
+        phase = dict(
+            kind="profiling",
+            duration=3600,
+            grace_period=600.0,
+            warmup_requests_per_lane=10,
+            agentic_warmup_grace_period=3600,
+        )
+        export = dict(
+            aiperf_version="1.0.14",
+            input_config=dict(scenario="agentx", phases=[phase]),
+            metadata=dict(submission_valid=True),
+            run_info=dict(random_seed=42),
+            request_count=dict(avg=1),
+            was_cancelled=False,
+            error_summary=[],
+        )
+
+        def check() -> None:
+            qualify.check_fleet_replay(
+                "Phase warmup (warmup) complete | completed=10, cancelled=0, errors=0",
+                stats,
+                [{"metadata": record}],
+                dict(records_warmup_dropped=10, records_error_dropped=0),
+                export,
+            )
+
+        check()
+        with mock.patch.dict(stats, grace_period_timeout=True, end_ns=stop + 601 * 10**9):
+            with mock.patch.dict(record, request_end_ns=stop + 600 * 10**9):
+                check()
+            with (
+                mock.patch.dict(record, request_end_ns=stop + 600 * 10**9 + 1),
+                self.assertRaisesRegex(ValueError, "out-of-window"),
+            ):
+                check()
+        with (
+            mock.patch.dict(record, was_failed=True),
+            self.assertRaisesRegex(ValueError, "cancelled, skipped"),
+        ):
+            check()
+        with (
+            mock.patch.dict(stats, sent=2, cancelled=1),
+            self.assertRaisesRegex(ValueError, "cancelled requests"),
+        ):
+            check()
+        with mock.patch.dict(phase, grace_period=30), self.assertRaisesRegex(ValueError, "grace"):
+            check()
+        with (
+            mock.patch.dict(stats, end_ns=stop + 40 * 10**9),
+            self.assertRaisesRegex(ValueError, "out-of-window"),
+        ):
+            check()
+
     def test_window(self) -> None:
         self.assertEqual(qualify.phase(log())["cancelled"], 3)
         for bad in (
@@ -351,7 +370,9 @@ class QualifyTest(Scratch):
             self.assertEqual(
                 qualify.missing_markers(self.dir, cfg, layout), ["decode0/dp1: engaged"]
             )
-            (self.dir / "reviewed.yaml").write_text("expect_every_rank: {SGLANG_X: 'on .*mode=1'}\n")
+            (self.dir / "reviewed.yaml").write_text(
+                "expect_every_rank: {SGLANG_X: 'on .*mode=1'}\n"
+            )
             cfg = {"official": {"roles": {"agg": {"env": {"SGLANG_X": "1"}}}}}
             layout = {"servers": ["a", "b"]}
             lines = [f"[t TP{r} EP{r}] on x mode=1\n" for r in range(8)]

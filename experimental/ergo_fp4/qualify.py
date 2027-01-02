@@ -14,9 +14,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import offload
 import yaml
 from compare import LEVELS, TARGETS, compare
 from pack_server import load_pins
+from score_release import drain_deadline, failed_request
 
 from infx.results.agentic import build_result, spec_decode
 from infx.results.agentic.artifacts import load_records_with_accounting
@@ -118,10 +120,60 @@ def phase(log: str) -> Json:
         completed=completed,
         cancelled=cancelled,
         errors=int(f["final_request_errors"]),
+        send_ns=[start, stop],
+        end_ns=end,
+        grace_period_timeout=f["grace_period_timeout_triggered"] == "True",
         timer_drift_ns=drift,
         drain_s=(end - stop) / 1e9,
         **({"unreturned_cancellations": unreturned} if unreturned else {}),
     )
+
+
+def check_fleet_replay(
+    log: str, stats: Json, records: list[Json], accounting: Json, export: Json
+) -> None:
+    """Check the resolved AgentX profile and credits, including those absent from JSONL."""
+    phases = export["input_config"]["phases"]
+    require(
+        export["aiperf_version"] == "1.0.14"
+        and export["input_config"]["scenario"] == "agentx"
+        and export["metadata"]["submission_valid"] is True
+        and export["run_info"]["random_seed"] == 42
+        and len(phases) == 1
+        and phases[0]["kind"] == "profiling"
+        and phases[0]["duration"] == WINDOW
+        and phases[0]["warmup_requests_per_lane"] == 10
+        and phases[0]["agentic_warmup_grace_period"] == WINDOW
+        and phases[0]["grace_period"] == 600,
+        "unexpected AgentX profile or grace period",
+    )
+    warmup = re.findall(
+        r"Phase warmup \(warmup\) complete \| completed=([\d,]+), cancelled=0, errors=0\b", log
+    )
+    require(
+        len(warmup) == 1
+        and int(warmup[0].replace(",", "")) == accounting["records_warmup_dropped"] > 0,
+        "incomplete warmup or warmup errors/cancellations",
+    )
+    require(
+        not export["was_cancelled"]
+        and not export["error_summary"]
+        and not export.get("error_request_count", {}).get("avg", 0)
+        and stats["cancelled"] == stats["errors"] == accounting["records_error_dropped"] == 0
+        and stats["sent"] == stats["completed"] == len(records) == export["request_count"]["avg"],
+        "fleet replay has missing, failed or cancelled requests",
+    )
+    start, stop = stats["send_ns"]
+    deadline = min(stats["end_ns"], drain_deadline(stop, phases[0]["grace_period"]))
+    require(abs(stats["timer_drift_ns"]) <= 2_000_000, "send window drift exceeds 2 ms")
+    for record in records:
+        meta = record["metadata"]
+        require(
+            not failed_request(record)
+            and start <= meta["request_start_ns"] <= stop
+            and meta["request_start_ns"] < meta["request_end_ns"] <= deadline,
+            "cancelled, skipped or out-of-window profiling record",
+        )
 
 
 def load_check(log: str, conc: int) -> None:
@@ -216,8 +268,12 @@ def missing_markers(run: Path, cfg: Json, layout: Json) -> list[str]:
             for i, part in enumerate([log, *(f"server-rank{r}.log" for r in hosts[name])]):
                 text = (run / part).read_text(errors="replace")
                 for m in patterns:
-                    ranks = {r for line in text.splitlines() if re.search(m, line)
-                             for r in re.findall(r"\bTP(\d+)\b", line.split("]")[0])}
+                    ranks = {
+                        r
+                        for line in text.splitlines()
+                        if re.search(m, line)
+                        for r in re.findall(r"\bTP(\d+)\b", line.split("]")[0])
+                    }
                     if len(ranks) < 4:
                         missing.append(f"{name} host {i}: {m} on {len(ranks)} of 4 ranks")
     return missing
@@ -282,6 +338,15 @@ def timed(run: Path) -> Json:
     require(option(argv, "--benchmark-duration") == str(WINDOW), "window argument")
     require(option(argv, "--concurrency") == str(conc), "concurrency argument")
     require(option(argv, "--warmup-grace-period") == str(WINDOW), "warmup grace argument")
+    is_fleet = "ergo_fleet" in cfg["official"]
+    if is_fleet:
+        require(
+            option(argv, "--benchmark-grace-period")
+            == env.get("AIPERF_BENCHMARK_GRACE_PERIOD")
+            == cfg["client_env"].get("AIPERF_BENCHMARK_GRACE_PERIOD")
+            == "600",
+            "benchmark grace argument",
+        )
     require("--random-seed" not in argv, "non-default seed")
     require(
         json.loads(option(argv, "--extra-inputs"))
@@ -328,6 +393,8 @@ def timed(run: Path) -> Json:
     require(not errors, f"official validation failed: {errors}")
     records, accounting = load_records_with_accounting(art / "profile_export.jsonl")
     export = read(art / "profile_export_aiperf.json")
+    if is_fleet:
+        check_fleet_replay(log, stats, records, accounting, export)
     fresh = round_floats(
         build_result(
             records,
@@ -361,6 +428,15 @@ def timed(run: Path) -> Json:
     if layout["client"] not in layout["servers"]:
         require(env.get("CUDA_VISIBLE_DEVICES") == "", "dedicated client can see GPUs")
     source = mode["build_source"]
+    baseline = cfg["key"].endswith("baselinefinal")
+    require(
+        source["InferenceX"] == cfg["infx_revision"] == meta["infx_revision"]
+        and source["baseline"] is baseline
+        and all(
+            source[repo]["commit"] == pin for repo, pin in load_pins(baseline=baseline).items()
+        ),
+        "server sources differ from the pinned release",
+    )
     realized = realized_acceptance(run)
     deviation = abs(realized / target - 1)
     require(
@@ -394,6 +470,13 @@ def timed(run: Path) -> Json:
     if "ergo_fleet" in cfg["official"]:
         fleet.pop("layout")
         fleet.update(layout=cfg["layout_label"], worker_requests=fleet_traffic(run, layout))
+        if cfg["client_env"]["KV_OFFLOADING"] == "dram":
+            fleet["offload"] = offload.audit(run, cfg, layout)
+            require(
+                env["KV_OFFLOAD_DRAM_SIZE"] == fleet["offload"]["declared"]
+                and fresh["kv_offload_dram_gb"] == stored["kv_offload_dram_gb"],
+                "scored offload pool differs from the declaration",
+            )
         if not all(fleet["worker_requests"].values()):
             review.append("a fleet worker served no requests")
         variant = cfg["official"]["ergo_fleet"].get("variant")
@@ -451,6 +534,9 @@ def pair(run: Path, native: Path) -> Json:
     verdict = read(native / "quality/quality.json")
     require(verdict["status"] == "pass", "native validation failed")
     require(verdict["concurrency"] == result["conc"], "native concurrency differs")
+    if "offload" in result:
+        other = offload.audit(native, read(native / "reference.json"), read(native / "layout.json"))
+        require(other == result["offload"], "Native and timed offload capacities differ")
     result["native"] = dict(
         job=verdict["job_id"],
         acceptance=verdict["speed"]["acceptance_length"],

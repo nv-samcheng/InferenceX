@@ -54,7 +54,10 @@ def stable(rank: Json) -> Json:
 def build_identity(build: Json, revision: str) -> Json:
     require(build["source"]["InferenceX"] == revision, "wrong IX commit")
     packages = build["package_files"]
-    require(set(packages) == {"sglang", "sgl_nvidia_mega"}, "missing installed package")
+    expected = {"sglang", "sgl_nvidia_mega"}
+    if not build["source"]["baseline"]:
+        expected.add("deep_gemm")
+    require(set(packages) == expected, "missing installed package")
     for record in packages.values():
         require(
             record["files"] > 0 and bool(re.fullmatch("[0-9a-f]{64}", record["sha256"])),
@@ -62,16 +65,23 @@ def build_identity(build: Json, revision: str) -> Json:
         )
     fields = (
         "source",
+        "runtime_env",
         "image_sglang",
+        "image_dependencies",
         "python",
+        "versions",
+        "draft_options",
         "wheels",
         "package_files",
+        "konly_sha256",
         "rust_from_image",
         "build_script_sha256",
     )
     identity = {key: build[key] for key in fields}
-    if "deepgemm" in build:
-        identity["deepgemm"] = build["deepgemm"]
+    if not build["source"]["baseline"]:
+        probe = build["mega_check"]
+        for key in ("native_sha256", "policies", "prims_ts", "torch", "cuda"):
+            identity[key] = probe[key]
     return identity
 
 
@@ -92,7 +102,9 @@ def fleet_identity(run: Path, cfg: Json, job: str) -> list[Json]:
         record.update(worker=rank["worker"], store=rank.get("store", {}))
         records.append(neutral(record))
     router = read(run / "router.json")
-    records.append(neutral(dict(router=router["argv"], sha256=router["sha256"])))
+    records.append(
+        neutral(dict(router=router["argv"], sha256=router["sha256"], version=router["version"]))
+    )
     return records
 
 
@@ -101,6 +113,10 @@ def compare(timed: Path, native: Path) -> Json:
     for run, mode in ((timed, "agentx"), (native, "native")):
         cfg = read(run / "reference.json")
         require(cfg.pop("ergo_mode") == mode, "wrong deployment mode")
+        require(
+            cfg["client_env"].pop("EVAL_ONLY") == str(mode == "native").lower(),
+            "wrong EVAL_ONLY",
+        )
         key = cfg.pop("key")
         require(key == read(run / "server-mode.json")["point"], "wrong deployment key")
         configs.append(cfg)
@@ -138,14 +154,13 @@ def compare(timed: Path, native: Path) -> Json:
         rank_hashes = [
             hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest() for r in a
         ]
-        # Roles may select different DeepGEMM overlays, so compare each position across runs.
         for i in range(cfg["physical_gpus"] // 4):
             pair = [
                 build_identity(read(run / f"build-{i}.json"), cfg["infx_revision"])
                 for run in (timed, native)
             ]
             require(pair[0] == pair[1], "rebuild artifacts differ")
-            builds.append({k: v for k, v in pair[0].items() if k != "deepgemm"})
+            builds.append(pair[0])
         require(all(item == builds[0] for item in builds), "rebuild artifacts differ")
         return dict(
             jobs=jobs,
