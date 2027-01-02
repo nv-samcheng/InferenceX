@@ -7,7 +7,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,6 +15,7 @@ from infx.bench.proc import status
 from infx.launch import proc
 
 _TERM_NOTICE_SECONDS = 120
+_Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 class _Placement(BaseModel):
@@ -26,6 +27,7 @@ class _Placement(BaseModel):
     dedicated_client: bool
     ergo_mode: Literal["native", "agentx"]
     ergo_build: int
+    infx_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
 
 
 class _Plan(BaseModel):
@@ -33,6 +35,7 @@ class _Plan(BaseModel):
 
     mode: Literal["native", "agentx"]
     minimum_seconds_after_ready: int = Field(gt=0)
+    runtime_env: dict[str, str]
 
 
 class _Site(BaseModel):
@@ -42,6 +45,104 @@ class _Site(BaseModel):
     prefix: str = Field(alias="JOB_PREFIX", pattern=r"^[a-zA-Z0-9_-]+$")
     account: str = Field(alias="EXPECTED_ACCOUNT", min_length=1)
     lease: str = Field(alias="LEASE_PREFIX", min_length=1)
+
+
+class _Package(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    files: int = Field(gt=0)
+    sha256: _Digest
+
+
+class _Build(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    source: dict[str, object]
+    runtime_env: dict[str, str]
+    build_script_sha256: _Digest
+    package_files: dict[str, _Package]
+    wheels: dict[str, _Digest]
+
+
+class _MegaCheck(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    native: str
+    native_sha256: _Digest
+    policies: dict[str, _Digest]
+    prims_ts: _Digest
+
+
+class _Preflight(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    machine: Literal["aarch64"]
+    server_sha256: _Digest
+    venv: str = Field(pattern=r"^/.+/venv$")
+    versions: dict[str, str]
+    package_origins: dict[str, str]
+    mega_check: _MegaCheck | None = None
+    plugins: dict[str, object] | None = None
+    launch_help_sha256: _Digest | None = None
+
+
+def check_preflight(release: Path, revision: str, runtime_env: dict[str, str]) -> _Preflight:
+    """Bind the CPU verification to the exact archive and build used by the job."""
+    metadata = json.loads((release / "build.json").read_bytes())
+    report = json.loads((release / "preflight.json").read_bytes())
+    build = _Build.model_validate(metadata)
+    cpu = _Preflight.model_validate(report)
+    if any(k not in report or report[k] != v for k, v in metadata.items()):
+        raise ValueError("ARM preflight differs from build.json")
+    if (release / "server.sha256").read_text() != f"{cpu.server_sha256}  server.tar\n":
+        raise ValueError("ARM preflight covers a different server archive")
+    baseline = release.name.endswith(("baselinefinal", "baselinequality"))
+    expected = {} if baseline else {"SGLANG_ENABLE_ERGO_STRICT_RUNTIME": "1"}
+    builder = hashlib.sha256((release / "build_server.py").read_bytes()).hexdigest()
+    if (
+        build.source != json.loads((release / "server-source/manifest.json").read_bytes())
+        or build.source.get("InferenceX") != revision
+        or build.source.get("baseline") is not baseline
+        or build.build_script_sha256 != builder
+        or build.runtime_env != expected
+        or runtime_env != expected
+    ):
+        raise ValueError("ARM preflight source, builder or runtime policy mismatch")
+    site = Path(cpu.venv) / "lib/python3.12/site-packages"
+    packages = {"sglang": "sglang", "sgl_nvidia_mega": "sgl_nvidia_mega"}
+    if not baseline:
+        packages["sgl_deep_gemm"] = "deep_gemm"
+        if (
+            not cpu.mega_check
+            or cpu.mega_check.native != str(site / "deep_gemm/_C.so")
+            or set(cpu.mega_check.policies) != {"stock", "tp8-tuned", "wide-exact-v2"}
+        ):
+            raise ValueError("ARM preflight lacks the installed DeepGEMM checks")
+        plugins = {
+            "available": {
+                "nvidia_megakernel": "sgl_nvidia_mega.plugin:register",
+                "msa": "sglang_msa_mono:register_specs",
+            },
+            "imported": [],
+            "registered": 0,
+            "patched": 0,
+        }
+        if cpu.plugins != plugins or not cpu.launch_help_sha256:
+            raise ValueError("ARM preflight missing strict plugin or cold server CLI checks")
+    origins = {name: str(site / name / "__init__.py") for name in packages.values()}
+    versions = {}
+    for wheel in build.wheels:
+        dist, version, _ = wheel.split("-", 2)
+        versions[dist] = version
+    if (
+        build.package_files.keys() != origins.keys()
+        or cpu.package_origins != origins
+        or len(build.wheels) != len(packages)
+        or versions.keys() != packages.keys()
+        or versions != cpu.versions
+    ):
+        raise ValueError("ARM preflight package inventory or origin mismatch")
+    return cpu
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -58,7 +159,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _verify(release: Path, pin: str) -> tuple[_Site, _Placement, _Plan]:
+def _verify(release: Path, pin: str, *, plan_only: bool) -> tuple[_Site, _Placement, _Plan]:
     point = release.name
     if not re.fullmatch(r"(?:tp[48]|fleet)c[1-9][0-9]*[a-z]*(?:final|quality)", point):
         raise ValueError("invalid Ergo point")
@@ -69,6 +170,17 @@ def _verify(release: Path, pin: str) -> tuple[_Site, _Placement, _Plan]:
         raise ValueError("release digest mismatch")
     reference = f"reference/{point}.json"
     required = {"batch.sh", "stage.sh", "site.sh", "check_env.sh", "launch-plan.json", reference}
+    check_arm = not plan_only or (release / "preflight.json").exists()
+    if check_arm:
+        required.update(
+            {
+                "preflight.json",
+                "build.json",
+                "build_server.py",
+                "server.sha256",
+                "server-source/manifest.json",
+            }
+        )
     for row in manifest.decode().splitlines():
         digest, name = row.split("  ", 1)
         path = release / name
@@ -101,13 +213,17 @@ def _verify(release: Path, pin: str) -> tuple[_Site, _Placement, _Plan]:
         raise ValueError("inconsistent release key, service mode or build")
     if 4 * (cfg.nodes - cfg.dedicated_client) != cfg.physical_gpus:
         raise ValueError("serving GPUs and client placement disagree with the allocation")
+    if check_arm:
+        check_preflight(release, cfg.infx_revision, plan.runtime_env)
+    else:
+        print("Planning only: no sealed ARM preflight; submission is disabled.", file=sys.stderr)
     return _Site.model_validate(site), cfg, plan
 
 
 def submit(args: argparse.Namespace) -> int:
     try:
         release = args.release.resolve(strict=True)
-        site, cfg, plan = _verify(release, args.pin)
+        site, cfg, plan = _verify(release, args.pin, plan_only=args.plan)
         gen = release.parent.name
         name = f"{site.prefix}-{cfg.key}-{gen}"
         remote = Path(site.root) / "scripts" / gen / cfg.key

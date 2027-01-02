@@ -195,6 +195,18 @@ def build(source: Path, work: Path, output: Path, rust: Path) -> None:
     (output / "server.sha256").write_text(f"{digest(archive)}  server.tar\n")
 
 
+def verified_archive(directory: Path, runtime: Path) -> str:
+    archive = directory / "server.tar"
+    sha256 = digest(archive)
+    if (directory / "server.sha256").read_text() != f"{sha256}  server.tar\n":
+        raise ValueError("Server archive checksum mismatch")
+    with tarfile.open(archive) as tar:
+        build = tar.extractfile("build.json")
+        if build is None or build.read() != (runtime / "build.json").read_bytes():
+            raise ValueError("Preflight runtime differs from the server archive")
+    return sha256
+
+
 def verify(runtime: Path, report: Path, *, cpu_only: bool) -> None:
     data = json.loads((runtime / "build.json").read_text())
     if (
@@ -232,6 +244,15 @@ def verify(runtime: Path, report: Path, *, cpu_only: bool) -> None:
             raise RuntimeError("Wrong Prims-TS kernel digest")
     data["venv"] = sys.prefix
     if cpu_only:
+        data["machine"] = platform.machine()
+        data["server_sha256"] = verified_archive(report.parent, runtime)
+        if not data["source"]["baseline"]:
+            help_text = subprocess.check_output(
+                [sys.executable, "-IB", "-m", "sglang.launch_server", "--help"], timeout=180
+            )
+            if b"--model-path" not in help_text:
+                raise RuntimeError("SGLang server CLI did not reach argument parsing")
+            data["launch_help_sha256"] = hashlib.sha256(help_text).hexdigest()
         # FlashInfer needs the driver. Check resolution here, actual imports on each GPU host.
         data["package_origins"] = {}
         for name in data["package_files"]:

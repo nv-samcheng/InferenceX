@@ -7,10 +7,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from typing import Any
 
+import build_server
 import fleet_server
 import server
 from client import plan_for
@@ -20,6 +22,7 @@ from quality.quality import plan as quality_plan
 from render import POINT, for_mode, resolve_point
 
 from infx.bench.agentic.venv import Runtime
+from infx.launch.ergo import check_preflight
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -209,6 +212,17 @@ def prepare(
     shutil.copyfile(server_sha256.with_name("build.json"), release / "build.json")
     (release / "server-source").mkdir()
     shutil.copyfile(source / "manifest.json", release / "server-source/manifest.json")
+    preflight = server_sha256.with_name("preflight.json")
+    if preflight.exists():
+        shutil.copyfile(preflight, release / "preflight.json")
+        cpu = check_preflight(release, revision, plan["runtime_env"])
+        if cpu.mega_check and (
+            cpu.mega_check.policies != build_server.POLICIES
+            or cpu.mega_check.prims_ts != build_server.PRIMS_SHA256
+        ):
+            raise ValueError("ARM preflight differs from pinned DeepGEMM or Prims kernels")
+    else:
+        print("Planning only: missing ARM preflight.json; cannot submit.", file=sys.stderr)
     subprocess.run(
         [
             "git",

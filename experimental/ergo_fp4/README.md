@@ -167,7 +167,7 @@ enroot import -o "$R/images/base.sqsh" "docker://docker.io#lmsysorg/sglang@$chil
 (cd "$R/images" && sha256sum base.sqsh > base.sha256)
 ```
 
-Keep the snapshots and all build outputs read-only during measurement. On a separate packing host, keep the original server-source bundle and copy back `server.sha256` and its sibling `build.json`, `client/runtime.sha256`, `inputs/weka.sha256` and `quality/QA_SHA256SUMS` at the same relative paths. Prepare both services from the same clean checkout.
+Keep the snapshots and all build outputs read-only during measurement. On a separate packing host, keep the original server-source bundle and copy back `server.sha256` and its siblings `build.json` and `preflight.json`, plus `client/runtime.sha256`, `inputs/weka.sha256` and `quality/QA_SHA256SUMS` at the same relative paths. Prepare both services from the same clean checkout.
 
 ## Prepare the timed and native releases
 
@@ -203,6 +203,8 @@ for key in "${POINT_BASE}final" "${POINT_BASE}quality"; do
     (cd "$PACK_ROOT/scripts/$GEN/$key" && sha256sum -c --quiet SHA256SUMS && sha256sum SHA256SUMS)
 done
 ```
+
+The planner checks and seals the ARM CPU receipt when present. Without it, the output is for offline planning only. Rebuild both releases in a fresh generation with the original `preflight.json` before submitting; do not add it to an existing seal.
 
 Review both `launch-plan.json` files before allocation. These contain the actual planners' outputs with example addresses, including per-rank arguments, effective role environments, router command, KV provider commands and either AgentX argv or the Native quality plan. Compare them with the runtime evidence using the actual placement. `reference/$key.json` records the underlying recipe with its golden settings in both modes. The shared fingerprint hashes the canonical timed recipe. Native requires `EVAL_ONLY=true` instead of `false` and removes all simulation settings, including the bonus, when constructing each rank's launch. The manifest and build receipts identify sources and binaries separately.
 

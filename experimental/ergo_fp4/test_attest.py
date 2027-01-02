@@ -1,14 +1,38 @@
 """Linux host tests. Only observe the controlled child launched by the test."""
 
+import hashlib
 import subprocess
 import sys
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 
+from build_server import verified_archive
 from server import STRICT_RUNTIME, attest, launch_env
 
 
 class AttestTest(unittest.TestCase):
+    def test_preflight_matches_extracted_build_and_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            runtime = directory / "engine"
+            runtime.mkdir()
+            build = runtime / "build.json"
+            build.write_text('{"version":1}')
+            archive = directory / "server.tar"
+            with tarfile.open(archive, "w") as tar:
+                tar.add(build, "build.json")
+            sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+            (directory / "server.sha256").write_text(f"{sha}  server.tar\n")
+            self.assertEqual(verified_archive(directory, runtime), sha)
+            build.write_text('{"version":2}')
+            with self.assertRaisesRegex(ValueError, "runtime differs"):
+                verified_archive(directory, runtime)
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                verified_archive(directory, runtime)
+
     def observe(self, mode, count, expected, override, *, build=None):
         argv = [sys.executable, "-IBc", "import sys; sys.stdin.buffer.read(1)"]
         parent = {

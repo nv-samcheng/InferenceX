@@ -131,7 +131,11 @@ directory containing `SHA256SUMS`, for example `$R/scripts/$GEN/$POINT` on
 the cluster or an identical copy on the packing host. The deployment must
 already be present at the shared location recorded in `site.sh`. The plan
 verifies the local manifest and prints the job name and exact Slurm arguments
-without requesting resources. Review it before submitting.
+without requesting resources. Without `preflight.json`, `--plan` warns and
+prints a non-deployable plan. Both `--lease` and `--submit` require the sealed
+[ARM CPU receipt](SOURCE_BUILD.md#build-and-install-offline) for this server
+archive and check its build, package and runtime identities. Verify the
+receipt against the original CPU job before trusting the manifest digest.
 
 ```bash
 set -eo pipefail
@@ -207,7 +211,7 @@ export POINT=$1 GEN=$2
 pin=$3
 cd "$(dirname -- "$0")"
 printf '%s  SHA256SUMS\n' "$pin" | sha256sum -c -
-for f in check_env.sh batch.sh stage.sh site.sh; do
+for f in check_env.sh batch.sh stage.sh site.sh preflight.json; do
     [[ -f $f && ! -L $f ]]
     grep -Fxq "$(sha256sum "$f")" SHA256SUMS
 done

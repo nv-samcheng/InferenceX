@@ -176,11 +176,16 @@ in strict mode. Both modules must remain unloaded (`imported: []`) and both
 `build-<rank>.json`. Use built-in platform selection: no `sglang.srt.platforms`
 entry points and neither `SGLANG_PLUGINS` nor `SGLANG_PLATFORM` set.
 
-Keep the build log, wheels and receipts. CPU-only verification checks package
-resolution, versions, file digests, the native extension and dispatch policies
-but does not import the GPU-dependent SGLang stack. Retain `preflight.json`
-separately; it cannot be used as rank launch evidence. Return `build.json`
-and `server.sha256` to the packing host. The [job](RUN_ON_SLURM.md) checks `server.tar` before
+Keep the build log, wheels and receipts. Write `preflight.json` beside the
+original `server.tar` and `server.sha256`: the CPU verifier rehashes that
+archive and compares its build metadata to the extracted runtime. It records
+the machine, archive digest, package origins and versions. For optimized
+builds it checks the native extension and dispatch policies and runs
+`python -IB -m sglang.launch_server --help` in a fresh process, recording
+`launch_help_sha256` only after reaching the server argument parser.
+Return `build.json`, `server.sha256` and `preflight.json` to the packing
+host. These records do not establish GPU imports or rank startup.
+The [job](RUN_ON_SLURM.md) checks `server.tar` before
 extracting it onto each host. Each rank rechecks package digests, import paths,
 versions, the native binding and policies before starting SGLang. Check
 `draft_options` in each `build-<rank>.json`: the imported SGLang defaults
