@@ -1,0 +1,16 @@
+tp8c1baseline:
+  template: tp8c1
+tp8c4baseline:
+  template: tp8c14
+tp8c8baseline:
+  template: tp8c14
+tp8c16baseline:
+  template: tp8c24
+tp8c32baseline:
+  template: tp8c36
+tp4c64baseline:
+  template: tp4c56
+tp8c1template:
+  template: tp8c1
+tp8c36template:
+  template: tp8c36

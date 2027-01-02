@@ -1,0 +1,1138 @@
+# Settings by which a deployable recipe may differ from its official template.
+
+# Templates in one family compute identically.
+families:
+  tp8c1: tp8-flashinfer
+  tp8c14: tp8-megamoe
+  tp8c24: tp8-megamoe
+  tp8c36: tp8-megamoe
+  tp4c36: tp4-megamoe
+  tp4c56: tp4-megamoe
+
+# Stock settings that decide which requests run together, how batches are padded, where
+# bytes are stored, or how the host runs. The reference uses the same values.
+free:
+  settings:
+    - max-running-requests
+    - prefill-decode-interval
+    - prefill-decode-interval-min-bs
+    - min-free-slots-delay
+    - prefill-max-requests
+    - shortest-prefill-aging-factor
+    - cuda-graph-max-bs-decode
+    - cuda-graph-bs-decode
+    - disable-attn-tp-gather
+    - disable-prefill-cuda-graph
+    - cuda-graph-max-bs-prefill
+    - cuda-graph-bs-prefill
+    - mem-fraction-static
+    - swa-full-tokens-ratio
+    - enable-hierarchical-cache
+    - hicache-size
+    - hicache-ratio
+    - hicache-write-policy
+    - hicache-storage-prefetch-policy
+    - hicache-storage-backend-extra-config
+    - strip-thinking-cache
+    - disaggregation-bootstrap-port
+    - disaggregation-decode-enable-radix-cache
+    - disaggregation-decode-radix-cache-prompt-only
+    - disaggregation-decode-extra-slots
+    - disaggregation-decode-first-token-stream
+    - tokenizer-worker-num
+    - watchdog-timeout
+    - log-level
+    - decode-log-interval
+    - SGLANG_HICACHE_SWA_HOST_RATIO
+    - SGLANG_DISABLE_THP
+    - SGLANG_SET_CPU_AFFINITY
+    - SGLANG_OPT_FREEZE_ENV_READS
+    - SGLANG_OPT_SCHEDULER_SHM_SYNC
+    - SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST
+    - SGLANG_OPT_SCHEDULER_SHM_SYNC_LEADER_TCP
+    - SGLANG_ERGO_TOKEN_CACHE_MAX_TOKENS
+    - SGLANG_TIMEOUT_KEEP_ALIVE
+    - SGLANG_MOONCAKE_CUSTOM_MEM_POOL
+    - SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE
+    - SGLANG_DISAGGREGATION_THREAD_POOL_SIZE
+    - SGLANG_DISAGGREGATION_QUEUE_SIZE
+  role_settings:
+    prefill: [disable-decode-cuda-graph]
+  pattern: '(MC|MOONCAKE)_[A-Z0-9_]+|SGLANG_DISAGGREGATION_[A-Z_]*TIMEOUT'
+  choices:
+    schedule-policy: [fcfs, lpm, shortest-prefill-first]
+    cuda-graph-backend-prefill: [breakable]
+    speculative-dspark-block-size: [1, 2, 3, 4, 5, 6, 7, 8]
+    disaggregation-mode: [prefill, decode]
+    disaggregation-transfer-backend: [mooncake]
+    hicache-storage-backend: [mooncake]
+    hicache-io-backend: [kernel]
+    hicache-mem-layout: [page_first]
+  # Shorter chunks over a long prefix can move prefill attention to the generation kernel.
+  minimum: {chunked-prefill-size: 4096, max-prefill-tokens: 4096}
+  maximum: {stream-interval: 20}
+  # Sizes of copy buffers of the NVLink gather that the template already enables.
+  capacity_switch: SGLANG_OPT_LOGITS_NVLINK_GATHER
+  capacity: [SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS, SGLANG_OPT_ERGO_DRAFT_VOCAB_GATHER_ROWS]
+
+# Runtime options of the pinned server shown to give bitwise-identical results to the
+# unmodified component. A key takes one rule or a list of alternatives. Each rule may restrict
+# values, families, roles, DSpark depths, attention groups (dp), verify rows per group
+# (batch x (depth + 1)), prefill chunk size and companion settings.
+exact:
+  SGLANG_LOG_ERGO_NATIVE_LIMITS:
+    values: ['1']
+    evidence: Logging only.
+  SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS:
+    pattern: \d+
+    evidence: Cache admission threshold. Cached token ids equal fresh encodings.
+  SGLANG_ERGO_LONG_TEXT_THREADS:
+    values: ['2', '3', '4', '5', '6', '7', '8']
+    evidence: Text is split only at boundaries that no merge crosses, for the pinned tokenizer. Token ids equal serial encoding.
+  SGLANG_OPT_ERGO_PREBUILD_TOP_P_CLUSTER:
+    values: ['1']
+    evidence: Builds the same module earlier and leaves dispatch unchanged.
+  SGLANG_OPT_ERGO_PREBUILD_AIR_TOP_P_SPLIT:
+    values: ['1']
+    evidence: Builds the same module earlier.
+  SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR:
+    values: ['1']
+    families: [tp8-megamoe]
+    evidence: Same summation order as the stock router. Raw-bit parity on GB300 over 38 input panels and 32 layers.
+  SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE:
+    values: ['1']
+    families: [tp8-megamoe]
+    evidence: Same arithmetic as the stock gate and dispatch. 460 raw-bit comparisons on GB300, including every BF16 pattern and ties.
+  SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS:
+    values: ['1']
+    families: [tp8-megamoe, tp8-flashinfer]
+    depths: [6, 7]
+    max_rows: 112
+    evidence: Zero differing 16-bit words up to 112 rows, on eight ranks and with production weights. Results differ from 119 rows.
+  SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH:
+    values: ['8', '10', '12', '14', '16', '20', '24', '32']
+    families: [tp8-megamoe]
+    depths: [7]
+    evidence: Zero of 1.87e9 differing 16-bit words in 250 cases, including boundary prefixes and graph replay.
+  SGLANG_OPT_ERGO_UP_RELU2_TP8_M16:
+    values: ['1']
+    families: [tp8-megamoe]
+    evidence: Same 256-wide K reduction. Zero of 3.57e9 differing bytes over 63 layers in eager and graph execution.
+  SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS:
+    pattern: '[1-9]|[12]\d|3[0-2]'
+    evidence: Token ids equal serial encoding in fuzz tests.
+  SGLANG_OPT_EXACT_LOAD_BACK_SPAN:
+    pattern: -?\d+(\.\d+)?
+    dp: [1]
+    evidence: Scheduling estimate only.
+  SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND:
+    pattern: \d+
+    dp: [1]
+    evidence: Host timing and bookkeeping only. 336 of 336 offsets, 89 of 89 KV digests and 21,266 of 21,266 first tokens matched.
+  SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS:
+    pattern: \d+
+    dp: [1]
+    evidence: Host timing and bookkeeping only. 336 of 336 offsets, 89 of 89 KV digests and 21,266 of 21,266 first tokens matched.
+  SGLANG_OPT_TRTLLM_MHA_CTX_HOST_OFFSETS:
+    pattern: \d+
+    dp: [1]
+    evidence: Host timing and bookkeeping only. 336 of 336 offsets, 89 of 89 KV digests and 21,266 of 21,266 first tokens matched.
+  SGLANG_OPT_HICACHE_FABRIC_LENDERS:
+    pattern: \{DECODE_HOSTS\}
+    dp: [1]
+    evidence: Byte placement only. 278,808 page checksums matched.
+  SGLANG_OPT_HICACHE_FABRIC_GB:
+    pattern: -?\d+(\.\d+)?
+    dp: [1]
+    evidence: Byte placement only. 278,808 page checksums matched.
+  SGLANG_OPT_HICACHE_FABRIC_LOCAL_GB:
+    pattern: -?\d+(\.\d+)?
+    dp: [1]
+    evidence: Byte placement only. 278,808 page checksums matched.
+  SGLANG_OPT_HICACHE_FABRIC_LEND_GB:
+    pattern: -?\d+(\.\d+)?
+    evidence: Byte placement only. 278,808 page checksums matched.
+  SGLANG_OPT_HICACHE_FABRIC_BLOCK_QUOTA:
+    pattern: -?\d+(\.\d+)?
+    dp: [1]
+    evidence: Byte placement only. 278,808 page checksums matched.
+  SGLANG_OPT_HICACHE_FABRIC_PORT:
+    pattern: -?\d+(\.\d+)?
+    evidence: Byte placement only. 278,808 page checksums matched.
+  SGLANG_OPT_KV_RETAIN_KEEP_BACK:
+    pattern: \d+
+    dp: [1]
+    evidence: Cache retention only. Misses are recomputed.
+  SGLANG_OPT_KV_RETAIN_MIN_LEN:
+    pattern: \d+
+    dp: [1]
+    evidence: Cache retention only. Misses are recomputed.
+  SGLANG_OPT_KV_RETAIN_SPARSE:
+    pattern: \d+
+    dp: [1]
+    evidence: Cache retention only. Misses are recomputed.
+  SGLANG_OPT_KV_RETAIN_LOG_EVERY:
+    pattern: \d+
+    dp: [1]
+    evidence: Cache retention only. Misses are recomputed.
+  SGLANG_OPT_KV_RETAIN_PROMPT_ONLY:
+    pattern: \d+
+    dp: [1]
+    evidence: Cache retention only. Misses are recomputed.
+  SGLANG_OPT_ERGO_OWNER_TAIL:
+  - values: ['1']
+    families: [tp8-megamoe]
+    depths: [7]
+    dp: [1]
+    max_rows: 1024
+    requires:
+      SGLANG_ERGO_OWNER_TAIL_CFG: '{"cols":0,"small":0}'
+    without: [SGLANG_OPT_ERGO_SIDE_GLUE, SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO, SGLANG_OPT_ERGO_TAIL_GRAPH, SGLANG_OPT_DSPARK_COMMIT_PROJ_COLUMNS_EXACT]
+    evidence: Raw-bit parity with the stock tail at batch 3 to 128 over rows, masks, probabilities, RNG state and accepted tokens, in native and simulated acceptance.
+  - values: ['1']
+    families: [tp8-megamoe]
+    depths: [7]
+    dp: [1]
+    max_rows: 1024
+    requires:
+      SGLANG_ERGO_OWNER_TAIL_CFG: ['{"cols":1,"cols_check":1,"cols_max_rows":112,"small":0}', '{"small":0}']
+    without: [SGLANG_OPT_ERGO_SIDE_GLUE, SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO, SGLANG_OPT_ERGO_TAIL_GRAPH, SGLANG_OPT_DSPARK_COMMIT_PROJ_COLUMNS_EXACT]
+    evidence: Raw-bit parity with the stock tail at batch 3 to 128 over rows, masks, probabilities, RNG state and accepted tokens, in native and simulated acceptance.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    requires:
+      SGLANG_ERGO_OWNER_TAIL_CFG: '{"cols":1,"cols_check":1,"cols_max_rows":112,"small":0}'
+    without: [SGLANG_OPT_ERGO_SIDE_GLUE, SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO, SGLANG_OPT_ERGO_TAIL_GRAPH, SGLANG_OPT_DSPARK_COMMIT_PROJ_COLUMNS_EXACT]
+    evidence: Owner tail inside each attention group. Records identical to a standalone eight-rank server, including small batches in padded graphs.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    requires:
+      SGLANG_ERGO_OWNER_TAIL_CFG: '{"cols":1,"cols_check":1,"cols_max_rows":112,"small":0}'
+    without: [SGLANG_OPT_ERGO_SIDE_GLUE, SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO, SGLANG_OPT_ERGO_TAIL_GRAPH, SGLANG_OPT_DSPARK_COMMIT_PROJ_COLUMNS_EXACT]
+    evidence: Owner tail inside each attention group. Records identical to a standalone eight-rank server, including small batches in padded graphs.
+  SGLANG_ERGO_OWNER_TAIL_CFG:
+  - keys:
+      cols: [0]
+      small: [0]
+    must: [cols, small]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_OWNER_TAIL: '1'
+    evidence: Raw-bit parity with the stock tail at batch 3 to 128 over rows, masks, probabilities, RNG state and accepted tokens, in native and simulated acceptance.
+  - keys:
+      cols: [1]
+      cols_check: [1]
+      cols_max_rows: [112]
+      small: [0]
+    must: [cols, cols_check, cols_max_rows, small]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_OWNER_TAIL: '1'
+    evidence: Raw-bit parity with the stock tail at batch 3 to 128 over rows, masks, probabilities, RNG state and accepted tokens, in native and simulated acceptance.
+  - keys:
+      small: [0]
+    must: [small]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_OWNER_TAIL: '1'
+    evidence: Raw-bit parity with the stock tail at batch 3 to 128 over rows, masks, probabilities, RNG state and accepted tokens, in native and simulated acceptance.
+  - keys:
+      cols: [1]
+      cols_check: [1]
+      cols_max_rows: [112]
+      small: [0]
+    must: [cols, cols_check, cols_max_rows, small]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    requires:
+      SGLANG_OPT_ERGO_OWNER_TAIL: '1'
+    evidence: Companion setting of SGLANG_OPT_ERGO_OWNER_TAIL.
+  - keys:
+      cols: [1]
+      cols_check: [1]
+      cols_max_rows: [112]
+      small: [0]
+    must: [cols, cols_check, cols_max_rows, small]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    requires:
+      SGLANG_OPT_ERGO_OWNER_TAIL: '1'
+    evidence: Companion setting of SGLANG_OPT_ERGO_OWNER_TAIL.
+  SGLANG_OPT_ERGO_TOP_P_SM103_RADIX:
+    values: ['1']
+    families: [tp8-megamoe, tp8-flashinfer]
+    dp: [1]
+    evidence: Zero differing FP32 words against the stock cluster top-p over 7 to 320 rows.
+  enable-unified-cache-external-linker:
+    values: [true]
+    dp: [1]
+    requires:
+      unified-cache-external-linker-backend: mooncake
+    with: [unified-cache-external-linker-config]
+    evidence: Copies full-attention, sliding-window and draft KV pages unchanged. 1,127 page reads matched the checksum written. A restore needs the full sliding window and every draft page.
+  unified-cache-external-linker-backend:
+    values: [mooncake]
+    dp: [1]
+    evidence: Companion setting of the direct linker.
+  unified-cache-external-linker-config:
+    keys:
+      load_mode: [prefetch]
+      prefetch_policy: [wait_complete, best_effort, timeout]
+      enable_group_semantics: [false, true]
+      linker_load_threads: \d+
+      linker_prefetch_chunk_pages: \d+
+      linker_offload_chunk_pages: \d+
+      linker_swa_tail_pages: \d+
+      linker_trace: [true, false]
+      prefetch_async_lookup: [true, false]
+    must: [load_mode]
+    dp: [1]
+    evidence: Companion setting of the direct linker.
+  SGLANG_OPT_ERGO_VERIFY_VECTOR_NORMS:
+    values: ['1', '2', '3']
+    families: [tp8-megamoe]
+    evidence: Per-row kernels limited to 129-512 rows. Zero of 25.6e9 differing words per type on eight ranks in server.
+  SGLANG_OPT_ERGO_PREFILL_STRICT_NORMS:
+    values: ['1', '2', '3']
+    families: [tp8-megamoe]
+    dp: [1]
+    evidence: Zero of 1.5e11 differing words against the stock norm chain on eight ranks over 17 passes of 2,200-16,352 tokens.
+  SGLANG_OPT_ERGO_PREFILL_PEER_EMBED:
+    values: ['1']
+    families: [tp8-megamoe]
+    dp: [1]
+    evidence: Zero of 6e8 differing FP32 words against the stock all-reduce embedding. Raw-bit self-check at startup.
+  SGLANG_OPT_ERGO_DRAFT:
+  - values: [ar, 'ar,walk', 'ar,glue', 'walk,ar', 'glue,ar', 'ar,walk,glue', 'ar,glue,walk', 'walk,ar,glue', 'walk,glue,ar', 'glue,ar,walk', 'glue,walk,ar']
+    families: [tp8-megamoe]
+    requires:
+      SGLANG_OPT_ERGO_DRAFT_CFG: '{"ar_max":64}'
+    evidence: Raw-bit equality with stock hidden states, tokens, parameters and noise counter at batch 2 to 32 on eight ranks.
+  - values: [walk, glue, 'walk,glue', 'glue,walk']
+    families: [tp8-megamoe]
+    evidence: Raw-bit equality with stock hidden states, tokens, parameters and noise counter at batch 2 to 32 on eight ranks.
+  - values: [ar, 'ar,glue', 'glue,ar', glue]
+    families: [tp8-flashinfer]
+    depths: [7]
+    max_rows: 8
+    requires:
+      SGLANG_OPT_ERGO_DRAFT_CFG: '{"ar_max":64}'
+    evidence: Raw-bit equality with stock hidden states, tokens, parameters and noise counter at batch 2 to 32 on eight ranks.
+  SGLANG_OPT_ERGO_DRAFT_CFG:
+  - values: ['{"ar_max":64}']
+    families: [tp8-megamoe]
+    evidence: Raw-bit equality with stock hidden states, tokens, parameters and noise counter at batch 2 to 32 on eight ranks.
+  - keys:
+      ar_max: [64]
+    must: [ar_max]
+    families: [tp8-flashinfer]
+    depths: [7]
+    max_rows: 8
+    evidence: Raw-bit equality with stock hidden states, tokens, parameters and noise counter at batch 2 to 32 on eight ranks.
+  SGLANG_OPT_LINKER_OFFLOAD:
+    values: ['1']
+    dp: [1]
+    requires:
+      enable-unified-cache-external-linker: true
+    evidence: Host bookkeeping and byte copies. Same keys and bytes as the stock writer, including randomized cases.
+  SGLANG_OPT_BQV_SCHEDULE_V2:
+  - values: ['1', '2', '3', '4', '5', '8', '9', '11']
+    families: [tp8-megamoe, tp8-flashinfer]
+    depths: [7]
+    requires:
+      SGLANG_OPT_BQV_VERIFY: '1'
+      SGLANG_OPT_BQV_SEGMENT: null
+    evidence: Zero of 4.07e9 differing 16-bit words in 380 cases, including every batch from 1 to 256.
+  - values: ['16']
+    families: [tp8-megamoe, tp8-flashinfer]
+    depths: [6]
+    requires:
+      SGLANG_OPT_BQV_VERIFY: '1'
+      SGLANG_OPT_BQV_SEGMENT: null
+    evidence: Zero of 4.07e9 differing 16-bit words in 380 cases, including every batch from 1 to 256.
+  SGLANG_OPT_ERGO_PE8_FRONT:
+    values: ['1']
+    families: [tp8-flashinfer]
+    evidence: 'In-server raw-bit comparison with the stock path on eight ranks at one request and 4K-400K context: zero of 2.02e8 differing words in 4,096 cases. Same matrix multiplications. Raw-bit self-check at startup.'
+  SGLANG_ERGO_PE8_FRONT_CHECK_CASES:
+    pattern: '[1-9]\d*'
+    families: [tp8-flashinfer]
+    evidence: Size of the startup self-check.
+  SGLANG_OPT_ERGO_PE_RAW_PRELOAD:
+    values: ['2', '4']
+    families: [tp8-flashinfer]
+    evidence: 'In-server raw-bit comparison with the stock path on eight ranks at one request and 4K-400K context: zero of 8e7 differing words. Same arithmetic and order.'
+  SGLANG_OPT_DSPARK_COMMIT_PROJ_COLUMNS_EXACT:
+    values: ['1']
+    families: [tp8-flashinfer]
+    requires:
+      SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+    evidence: First-use raw-bit guard that only narrows use of the column split.
+  SGLANG_OPT_ERGO_SIDE_GLUE:
+    values: ['1']
+    families: [tp8-flashinfer]
+    depths: [7]
+    max_rows: 8
+    evidence: 'In-server raw-bit comparison with the stock path on eight ranks at one request and 4K-400K context: zero differences in auxiliary hidden states, draft parameters and 2.7e7 committed KV words.'
+  SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO:
+    values: ['1']
+    families: [tp8-flashinfer]
+    depths: [7]
+    max_rows: 8
+    evidence: 'In-server raw-bit comparison with the stock path on eight ranks at one request and 4K-400K context: pure copy, zero of 1.97e8 differing words.'
+  SGLANG_OPT_ERGO_TAIL_GRAPH:
+    values: ['1']
+    families: [tp8-flashinfer]
+    depths: [7]
+    max_rows: 8
+    requires:
+      SGLANG_ERGO_TAIL_GRAPH_CFG: '{"exact":1,"max_bs":1,"proj":"green"}'
+      SGLANG_OPT_DSPARK_COMMIT_PROJ_TP_COLUMNS: '1'
+    evidence: 'In-server raw-bit comparison with the stock path on eight ranks at one request and 4K-400K context: zero of 1.6e9 differing words over 768 accepts in native and simulated acceptance.'
+  SGLANG_ERGO_TAIL_GRAPH_CFG:
+    keys:
+      exact: [1]
+      max_bs: [1]
+      proj: [green]
+    must: [exact, max_bs, proj]
+    families: [tp8-flashinfer]
+    depths: [7]
+    max_rows: 8
+    requires:
+      SGLANG_OPT_ERGO_TAIL_GRAPH: '1'
+    evidence: Companion setting of the tail graph.
+  SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE:
+    values: ['1']
+    families: [tp8-megamoe]
+    dp: [1]
+    max_chunk: 30720
+    requires:
+      SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M: '19'
+    evidence: Zero of 3.67e8 differing output words and zero in payload and partial sums against stock MegaMoE under a test-only fixed-order sum, 1-96 rows per rank. Only register budgets and cache hints change.
+  deepgemm:
+  - values: [wide-exact-v2]
+    families: [tp8-megamoe]
+    roles: [decode]
+    dp: [2]
+    max_rows: 2040
+    requires:
+      SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M: '19'
+      SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS: '128'
+    evidence: Zero of 1.26e9 differing output words and zero in payload and partial sums between each eight-rank group alone and together on 16 or 32 ranks, under a test-only fixed-order sum. The served kernel keeps the stock sum.
+  - values: [wide-exact-v2]
+    families: [tp8-megamoe]
+    roles: [decode]
+    dp: [4]
+    max_rows: 2040
+    requires:
+      SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M: '19'
+      SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS: '64'
+    evidence: Zero of 1.26e9 differing output words and zero in payload and partial sums between each eight-rank group alone and together on 16 or 32 ranks, under a test-only fixed-order sum. The served kernel keeps the stock sum.
+  SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS:
+  - values: ['128']
+    families: [tp8-megamoe]
+    roles: [decode]
+    dp: [2]
+    max_rows: 2040
+    requires:
+      deepgemm: wide-exact-v2
+    evidence: Companion setting of the wide expert-parallel DeepGEMM policy, covered by the same comparison.
+  - values: ['64']
+    families: [tp8-megamoe]
+    roles: [decode]
+    dp: [4]
+    max_rows: 2040
+    requires:
+      deepgemm: wide-exact-v2
+    evidence: Companion setting of the wide expert-parallel DeepGEMM policy, covered by the same comparison.
+  SGLANG_OPT_ERGO_WO_OWNER_MIN_ROWS:
+    values: ['24', '32', '40', '48', '56', '64']
+    families: [tp8-megamoe]
+    depths: [7]
+    dp: [1]
+    evidence: Self-limited to 24-64 rows with the stock tactic and rank-order sum. Zero of 8.3e10 differing outputs, and zero in whole-graph checks in server.
+  SGLANG_OPT_ERGO_GB_QKV_VECTOR_MAILBOX:
+  - values: ['1']
+    families: [tp8-megamoe]
+    depths: [7]
+    dp: [1]
+    evidence: Self-limited to 24-64 rows with the same K partition and sum order. Zero of 1.29e10 differing words.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    evidence: Self-limited to 24-64 rows with the same K partition and sum order. Zero of 1.29e10 differing words.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    evidence: Self-limited to 24-64 rows with the same K partition and sum order. Zero of 1.29e10 differing words.
+  SGLANG_OPT_ERGO_SWA_VERIFY_PRELOAD:
+  - values: ['1']
+    families: [tp8-megamoe]
+    depths: [7]
+    dp: [1]
+    evidence: Self-limited to 24-512 rows. Zero of 6.59e10 differing words, and zero in server with edge inputs.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    evidence: Self-limited to 24-512 rows. Zero of 6.59e10 differing words, and zero in server with edge inputs.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    evidence: Self-limited to 24-512 rows. Zero of 6.59e10 differing words, and zero in server with edge inputs.
+  SGLANG_OPT_ERGO_EP8_REPLICAS:
+    values: ['8']
+    families: [tp8-megamoe]
+    dp: [1]
+    max_chunk: 30720
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS_XOR: '1'
+      SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: '1'
+      SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE: '9'
+      SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M: '19'
+      disable-attn-tp-gather: true
+      SGLANG_OPT_ERGO_EP8_REPLICAS_WIDE_XOR: null
+      SGLANG_OPT_ERGO_EP_REPLICAS_GEMM_ROUTER_MIN_ROWS: null
+      SGLANG_OPT_ERGO_MEGA_MOE_GEMM_ROUTER_MIN_ROWS: null
+    evidence: Zero of 1e10 differing output words and zero in payload and partial sums against stock MegaMoE under a test-only fixed-order sum, 1-3,840 rows per rank across every tile boundary. In server the gates return the stock routes, weights, codes and scales, with zero differences in MoE outputs and whole-graph checks.
+  SGLANG_OPT_ERGO_EP8_REPLICAS_XOR:
+    values: ['1']
+    families: [tp8-megamoe]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    evidence: Companion setting of SGLANG_OPT_ERGO_EP8_REPLICAS.
+  SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE:
+    values: ['9']
+    families: [tp8-megamoe]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    evidence: Companion setting of SGLANG_OPT_ERGO_EP8_REPLICAS.
+  SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES:
+    values: ['1', '2']
+    families: [tp8-megamoe]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    evidence: Only selects which experts are copied.
+  SGLANG_OPT_ERGO_EP_REPLICAS_MIN_ROWS:
+    values: ['1', '2', '3', '4', '5', '6', '7', '8']
+    families: [tp8-megamoe]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    evidence: Companion setting of SGLANG_OPT_ERGO_EP8_REPLICAS.
+  SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS:
+    values: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66', '67', '68', '69', '70', '71', '72', '73', '74', '75', '76', '77', '78', '79', '80', '81', '82', '83', '84', '85', '86', '87', '88', '89', '90', '91', '92', '93', '94', '95', '96']
+    families: [tp8-megamoe]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    evidence: Companion setting of SGLANG_OPT_ERGO_EP8_REPLICAS.
+  SGLANG_OPT_ERGO_EP8_REPLICAS_VERIFY:
+    values: ['1']
+    families: [tp8-megamoe]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    evidence: Byte read-back of refilled slots.
+  SGLANG_OPT_ERGO_EP8_REPLICAS_DECODE:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+    evidence: Only selects which experts are copied, from live decode votes. Refilled slots were read back byte-exact.
+  SGLANG_OPT_TRTLLM_MHA_CTX_GROUPS:
+    values: ['2097152,order', '2097152', '1572864,order', '1048576,order']
+    families: [tp8-megamoe]
+    dp: [1]
+    evidence: Same static context kernel over wider groups. Zero of 1.68e11 differing 16-bit words over 3,771 layouts up to 1M context, and zero in server including breakable graphs.
+  SGLANG_OPT_ERGO_SP_PREFILL_GRAPH:
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    requires:
+      disable-attn-tp-gather: true
+    evidence: 'Every captured bucket from 2,048 to 6,144 tokens and multi-request passes equal eager execution under a test-only fixed-order sum: zero of 4e10 differing words in logits, hidden states and KV.'
+  - values: ['1']
+    families: [tp8-flashinfer]
+    max_rows: 8
+    evidence: 'Every captured bucket from 2,048 to 6,144 tokens and multi-request passes equal eager execution under a test-only fixed-order sum: zero of 4e10 differing words in logits, hidden states and KV.'
+  prefill-graphs-over-2047:
+  - pattern: (20(4[89]|[5-9]\d)|2[1-9]\d\d|[3-5]\d{3}|60\d\d|61[0-3]\d|614[0-4])
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_SP_PREFILL_GRAPH: '1'
+      disable-attn-tp-gather: true
+    evidence: Range covered by the sequence-parallel prefill graph comparison.
+  - pattern: ((2(0(4[8-9]|[5-9]\d)|[1-9]\d{2})|[3-9]\d{3})|1([0-5]\d{3}|6([0-2]\d{2}|3([0-7]\d|8[0-4]))))
+    families: [tp8-flashinfer]
+    max_rows: 8
+    requires:
+      SGLANG_OPT_ERGO_SP_PREFILL_GRAPH: '1'
+    evidence: Range covered by the sequence-parallel prefill graph comparison.
+  SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    max_chunk: 16384
+    evidence: Zero of 2.7e11 differing words against the full-pass projection at every size from 2,048 to 16,384 tokens.
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL:
+    values: ['131072', '262144', '524288', '1048576', '2097152', '4194304']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    max_chunk: 30720
+    requires:
+      SGLANG_OPT_ERGO_EP8_REPLICAS: null
+      SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M: '19'
+    evidence: Zero of 3.5e10 differing words in routes, weights, codes, scales and outputs between learned or random layouts and checkpoint order, across every tile boundary, and zero in whole passes. Per-expert arithmetic does not depend on placement.
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_VERIFY:
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: ['131072', '262144', '524288', '1048576', '2097152', '4194304']
+    evidence: Byte read-back of moved experts.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    with: [SGLANG_OPT_ERGO_EXPERT_BALANCE]
+    evidence: Companion setting of SGLANG_OPT_ERGO_EXPERT_BALANCE.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    with: [SGLANG_OPT_ERGO_EXPERT_BALANCE]
+    evidence: Companion setting of SGLANG_OPT_ERGO_EXPERT_BALANCE.
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_SWAPS:
+  - values: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: ['131072', '262144', '524288', '1048576', '2097152', '4194304']
+    evidence: Only selects which experts move.
+  - pattern: ([1-9]|1[0-6])
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    with: [SGLANG_OPT_ERGO_EXPERT_BALANCE]
+    evidence: Companion setting of SGLANG_OPT_ERGO_EXPERT_BALANCE.
+  - pattern: ([1-9]|1[0-6])
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    with: [SGLANG_OPT_ERGO_EXPERT_BALANCE]
+    evidence: Companion setting of SGLANG_OPT_ERGO_EXPERT_BALANCE.
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL_MIN_TOKENS:
+    pattern: '[1-9]\d{2,4}'
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: ['131072', '262144', '524288', '1048576', '2097152', '4194304']
+    evidence: Only selects which passes are counted.
+  SGLANG_OPT_ERGO_PREFILL_QK_ROPE_KV:
+    values: ['5']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    max_chunk: 16384
+    evidence: Stock per-token fused norm, rotation and store on eager extends. Zero of 1.6e9 differing bytes at 16 sizes up to 16,384 tokens and zero of 3.5e10 whole-pass words.
+  SGLANG_OPT_ERGO_MOE_TUNE_ONCE:
+    values: ['1']
+    families: [tp8-flashinfer]
+    max_rows: 128
+    evidence: Keeps the graph owning the profiling pool alive during FlashInfer autotuning. Check the selected tactics and their numerical outputs independently; preserving the pool does not guarantee identical tactic selection.
+  SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO:
+    pattern: (0\.\d*[1-9]\d*|1(\.0*)?)
+    families: [tp8-megamoe, tp4-megamoe]
+    dp: [1]
+    evidence: Cache retention only. Misses are recomputed.
+  SGLANG_OPT_ERGO_XSP_MIN_TOKENS:
+  - pattern: ((2[4-9]|[3-9]\d)|([1-4]\d{2}|5(0\d|1[0-2])))
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    max_xsp: 512
+    requires:
+      disable-attn-tp-gather: true
+      SGLANG_OPT_ERGO_EP8_REPLICAS: null
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  - pattern: ((2[4-9]|[3-9]\d)|([1-4]\d{2}|5(0\d|1[0-2])))
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    max_xsp: 512
+    requires:
+      disable-attn-tp-gather: true
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+      SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE: '9'
+    evidence: Zero of 2.4e9 differing words over the whole graph, KV included, at 11 sizes under a test-only fixed-order sum, with routes served from replica slots.
+  - pattern: ((2[4-9]|[3-9]\d)|([1-4]\d{2}|5(0\d|1[0-2])))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_xsp: 512
+    requires:
+      disable-attn-tp-gather: true
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  - pattern: ((2[4-9]|[3-9]\d)|([1-4]\d{2}|5(0\d|1[0-2])))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_xsp: 256
+    requires:
+      disable-attn-tp-gather: true
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  SGLANG_OPT_ERGO_XSP_MAX_TOKENS:
+  - pattern: ((2[4-9]|[3-9]\d)|([1-4]\d{2}|5(0\d|1[0-2])))
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    max_xsp: 512
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  - pattern: ((2[4-9]|[3-9]\d)|([1-4]\d{2}|5(0\d|1[0-2])))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_xsp: 512
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  - pattern: ((2[4-9]|[3-9]\d)|([1-4]\d{2}|5(0\d|1[0-2])))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_xsp: 256
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  - pattern: ((5(1[3-9]|[2-9]\d)|[6-9]\d{2})|10([0-1]\d|2[0-4]))
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    requires:
+      SGLANG_OPT_ERGO_XSP_WIDE: '1'
+    evidence: Companion setting of SGLANG_OPT_ERGO_XSP_WIDE.
+  - pattern: ((5(1[3-9]|[2-9]\d)|[6-9]\d{2})|10([0-1]\d|2[0-4]))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    requires:
+      SGLANG_OPT_ERGO_XSP_WIDE: '1'
+    evidence: Companion setting of SGLANG_OPT_ERGO_XSP_WIDE.
+  SGLANG_OPT_ERGO_XSP_CFG:
+  - keys:
+      xsx: [0, 1]
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  - keys:
+      xsx: [0, 1]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  - keys:
+      xsx: [0, 1]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS]
+    evidence: Each boundary repeats the stock arithmetic for its row count, and the first use of every row count is checked against it. Zero of 6.6e9 differing words over the whole graph, KV included, under a test-only fixed-order sum, with masked and padded replays.
+  attn-dp-size:
+  - values: [4]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    requires:
+      SGLANG_OPT_ERGO_MEGA_MOE_DP: broadcast
+      SGLANG_OPT_ERGO_DP_FAST_PATHS: '1'
+      enable-dp-lm-head: true
+      disable-attn-tp-gather: true
+      deepgemm: wide-exact-v2
+    evidence: 'Each attention group''s batch replayed on a standalone eight-rank server under a test-only fixed-order sum gave identical logits, hidden states, KV, draft outputs, accepted tokens and RNG state at 1-64 requests per group, in native and simulated acceptance, with padded, uneven and idle groups: zero of 1.1e11 differing words.'
+  - values: [2]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    requires:
+      SGLANG_OPT_ERGO_MEGA_MOE_DP: broadcast
+      SGLANG_OPT_ERGO_DP_FAST_PATHS: '1'
+      enable-dp-lm-head: true
+      disable-attn-tp-gather: true
+      deepgemm: wide-exact-v2
+    evidence: 'Each attention group''s batch replayed on a standalone eight-rank server under a test-only fixed-order sum gave identical logits, hidden states, KV, draft outputs, accepted tokens and RNG state at 1-64 requests per group, in native and simulated acceptance, with padded, uneven and idle groups: zero of 1.1e11 differing words.'
+  tensor-parallel-size:
+  - values: [16]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  - values: [32]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  expert-parallel-size:
+  - values: [16]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  - values: [32]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  enable-dp-lm-head:
+  - values: [true]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  - values: [true]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  SGLANG_OPT_ERGO_MEGA_MOE_DP:
+  - values: [broadcast]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    requires:
+      SGLANG_OPT_ERGO_DP_FAST_PATHS: '1'
+    evidence: 'Each attention group''s batch replayed on a standalone eight-rank server under a test-only fixed-order sum gave identical logits, hidden states, KV, draft outputs, accepted tokens and RNG state at 1-64 requests per group, in native and simulated acceptance, with padded, uneven and idle groups: zero of 1.1e11 differing words.'
+  - values: [broadcast]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    requires:
+      SGLANG_OPT_ERGO_DP_FAST_PATHS: '1'
+    evidence: 'Each attention group''s batch replayed on a standalone eight-rank server under a test-only fixed-order sum gave identical logits, hidden states, KV, draft outputs, accepted tokens and RNG state at 1-64 requests per group, in native and simulated acceptance, with padded, uneven and idle groups: zero of 1.1e11 differing words.'
+  SGLANG_OPT_ERGO_DP_FAST_PATHS:
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    requires:
+      SGLANG_OPT_ERGO_MEGA_MOE_DP: broadcast
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    requires:
+      SGLANG_OPT_ERGO_MEGA_MOE_DP: broadcast
+    evidence: Companion setting of SGLANG_OPT_ERGO_MEGA_MOE_DP.
+  load-balance-method:
+  - values: [total_requests, total_tokens, round_robin]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    evidence: Stock dispatch among attention groups. Chooses only which group serves a request.
+  - values: [total_requests, total_tokens, round_robin]
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    evidence: Stock dispatch among attention groups. Chooses only which group serves a request.
+  SGLANG_OPT_ERGO_EXPERT_BALANCE:
+  - pattern: ([4-9]\d{2}|[1-9]\d{3}|(1\d{4}|20000))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    requires:
+      SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS: null
+    evidence: Zero of 3.5e10 differing words in routes, weights, codes, scales and outputs between learned or random layouts and checkpoint order, across every tile boundary, and zero in whole passes. Per-expert arithmetic does not depend on placement.
+  - pattern: ([4-9]\d{2}|[1-9]\d{3}|(1\d{4}|20000))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    requires:
+      SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS: null
+    evidence: Zero of 3.5e10 differing words in routes, weights, codes, scales and outputs between learned or random layouts and checkpoint order, across every tile boundary, and zero in whole passes. Per-expert arithmetic does not depend on placement.
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_MAX_ROWS:
+  - values: ['64', '128']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [4]
+    max_rows: 512
+    with: [SGLANG_OPT_ERGO_EXPERT_BALANCE]
+    evidence: Companion setting of SGLANG_OPT_ERGO_EXPERT_BALANCE.
+  - values: ['64', '128']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    max_rows: 1024
+    with: [SGLANG_OPT_ERGO_EXPERT_BALANCE]
+    evidence: Companion setting of SGLANG_OPT_ERGO_EXPERT_BALANCE.
+  SGLANG_OPT_ERGO_SP_EXACT_OVERLAP:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    max_chunk: 16384
+    evidence: Same kernels and inputs on another schedule. Zero differing words against stock prefill under a test-only fixed-order sum over every MegaMoE tile regime, eager and captured passes, padded replays and dense sweeps of the projection sizes.
+  SGLANG_OPT_ERGO_SP_EXACT_QKV:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    max_chunk: 16384
+    evidence: Same kernels and inputs on another schedule. Zero differing words against stock prefill under a test-only fixed-order sum over every MegaMoE tile regime, eager and captured passes, padded replays and dense sweeps of the projection sizes.
+  SGLANG_OPT_ERGO_SP_EXACT_UP:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    dp: [1]
+    max_chunk: 16384
+    evidence: Same kernels and inputs on another schedule. Zero differing words against stock prefill under a test-only fixed-order sum over every MegaMoE tile regime, eager and captured passes, padded replays and dense sweeps of the projection sizes.
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    requires:
+      SGLANG_OPT_ERGO_EXPERT_BALANCE: null
+    evidence: Every expert output stays one full-K sum. Zero of 2.3e9 differing output words against stock MegaMoE at every row count from 1 to 32 per rank under a test-only fixed-order sum, and zero of 4.2e10 logit words in server. The served path shares one atomic total per route.
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS_CFG:
+    keys:
+      min: ([1-9]|([1-2]\d|3[0-2]))
+      max: ([1-9]|([1-2]\d|3[0-2]))
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    requires:
+      SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS: '1'
+    evidence: Every expert output stays one full-K sum. Zero of 2.3e9 differing output words against stock MegaMoE at every row count from 1 to 32 per rank under a test-only fixed-order sum, and zero of 4.2e10 logit words in server. The served path shares one atomic total per route.
+  SGLANG_OPT_ERGO_AR_NORM_SMALL_ATTN:
+    values: ['1']
+    families: [tp8-flashinfer]
+    roles: [agg]
+    depths: [7]
+    max_rows: 8
+    evidence: 'Same sums in the same order with less work on the critical path. Each kernel change is checked against stock at startup. Zero differing words in server at one request and 0.3-400K context in native and simulated acceptance: 1.0e9 target, 6.2e8 draft and 2.0e9 tail words.'
+  SGLANG_OPT_ERGO_QKV_LEADER_LOADS:
+    values: ['1']
+    families: [tp8-flashinfer]
+    roles: [agg]
+    depths: [7]
+    max_rows: 8
+    evidence: 'Same sums in the same order with less work on the critical path. Each kernel change is checked against stock at startup. Zero differing words in server at one request and 0.3-400K context in native and simulated acceptance: 1.0e9 target, 6.2e8 draft and 2.0e9 tail words.'
+  SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_POSTINIT:
+    values: ['1']
+    families: [tp8-flashinfer]
+    roles: [agg]
+    depths: [7]
+    max_rows: 8
+    evidence: 'Same sums in the same order with less work on the critical path. Each kernel change is checked against stock at startup. Zero differing words in server at one request and 0.3-400K context in native and simulated acceptance: 1.0e9 target, 6.2e8 draft and 2.0e9 tail words.'
+  SGLANG_OPT_ERGO_EXACT_WALK:
+    values: ['1']
+    families: [tp8-flashinfer]
+    roles: [agg]
+    depths: [7]
+    max_rows: 8
+    evidence: 'Same sums in the same order with less work on the critical path. Each kernel change is checked against stock at startup. Zero differing words in server at one request and 0.3-400K context in native and simulated acceptance: 1.0e9 target, 6.2e8 draft and 2.0e9 tail words.'
+  SGLANG_OPT_ERGO_PE8_EARLY_SHARED:
+    values: ['1']
+    families: [tp8-flashinfer]
+    roles: [agg]
+    depths: [7]
+    max_rows: 8
+    requires:
+      SGLANG_OPT_ERGO_PE8_FRONT: '1'
+    evidence: 'Same sums in the same order with less work on the critical path. Each kernel change is checked against stock at startup. Zero differing words in server at one request and 0.3-400K context in native and simulated acceptance: 1.0e9 target, 6.2e8 draft and 2.0e9 tail words.'
+  SGLANG_OPT_ERGO_TAIL_OVERLAP:
+    values: ['1']
+    families: [tp8-flashinfer]
+    roles: [agg]
+    depths: [7]
+    max_rows: 8
+    requires:
+      SGLANG_OPT_ERGO_TAIL_GRAPH: '1'
+    evidence: 'Same sums in the same order with less work on the critical path. Each kernel change is checked against stock at startup. Zero differing words in server at one request and 0.3-400K context in native and simulated acceptance: 1.0e9 target, 6.2e8 draft and 2.0e9 tail words.'
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: null
+      SGLANG_OPT_ERGO_EP8_REPLICAS: null
+      disable-attn-tp-gather: true
+    evidence: Every expert output stays one full-K sum. Zero of 2.7e9 differing payload and output words against stock MegaMoE at every row count from 1 to 32 per rank under a test-only fixed-order sum, and zero of 2.0e9 words over the whole graph in server. The served path shares one atomic total per route.
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8_CFG:
+    keys:
+      min: ([1-9]|([1-2]\d|3[0-2]))
+      max: ([1-9]|([1-2]\d|3[0-2]))
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    requires:
+      SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8: '1'
+    evidence: Every expert output stays one full-K sum. Zero of 2.7e9 differing payload and output words against stock MegaMoE at every row count from 1 to 32 per rank under a test-only fixed-order sum, and zero of 2.0e9 words over the whole graph in server. The served path shares one atomic total per route.
+  SGLANG_OPT_ERGO_XSP_WIDE:
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS, SGLANG_OPT_ERGO_XSP_MAX_TOKENS]
+    requires:
+      disable-attn-tp-gather: true
+      SGLANG_OPT_ERGO_EP8_REPLICAS: null
+    evidence: Uses the stock multimem reduction from the same rank for the same chunk, with first-use raw-bit checks per row count. Zero of 4.0e10 differing words over the whole graph, KV included, at 9 sizes under a test-only fixed-order sum.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, decode]
+    depths: [7]
+    dp: [1]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS, SGLANG_OPT_ERGO_XSP_MAX_TOKENS]
+    requires:
+      disable-attn-tp-gather: true
+      SGLANG_OPT_ERGO_EP8_REPLICAS: '8'
+      SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE: '9'
+    evidence: Uses the stock multimem reduction from the same rank for the same chunk, with first-use raw-bit checks per row count. Zero of 4.0e10 differing words over the whole graph, KV included, at 9 sizes under a test-only fixed-order sum.
+  - values: ['1']
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [2]
+    with: [SGLANG_OPT_ERGO_XSP_MIN_TOKENS, SGLANG_OPT_ERGO_XSP_MAX_TOKENS]
+    requires:
+      disable-attn-tp-gather: true
+    evidence: Uses the stock multimem reduction from the same rank for the same chunk, with first-use raw-bit checks per row count. Zero of 4.0e10 differing words over the whole graph, KV included, at 9 sizes under a test-only fixed-order sum.
+  SGLANG_OPT_MOONCAKE_DIRECT_KV:
+  - pattern: ([1-9]|[12]\d|3[0-2])(,(audit|port|log)=\d+)*
+    families: [tp8-megamoe]
+    roles: [prefill]
+    depths: [7]
+    dp: [1]
+    evidence: Copies the same KV pages to the same addresses as Mooncake, audited against Mooncake on first use per peer. Zero of 1.47e10 differing 64-bit words over 3,776 transfers in server.
+  - pattern: ([1-9]|[12]\d|3[0-2])(,(audit|port|log)=\d+)*
+    families: [tp8-megamoe]
+    roles: [decode]
+    depths: [7]
+    dp: [1, 2, 4]
+    evidence: Copies the same KV pages to the same addresses as Mooncake, audited against Mooncake on first use per peer. Zero of 1.47e10 differing 64-bit words over 3,776 transfers in server.
+  SGLANG_OPT_LINKER_FETCH:
+    values: ['1']
+    dp: [1]
+    requires:
+      enable-unified-cache-external-linker: true
+    evidence: Host bookkeeping and byte copies. Same keys, leases and addresses as the stock reader, and identical load digests over 125 GB in server.
+  SGLANG_OPT_ERGO_SP_OWNER_WO:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    depths: [7]
+    dp: [1]
+    max_chunk: 16384
+    evidence: The row owner computes the eight partial sums and adds them with a software replica of the multimem reduction, checked against it at startup with fallback to the collective. Zero of 2.08e9 differing words on fresh inputs including subnormals, overflow, infinities and NaN, and zero differing words in server over eager, captured and padded passes.
+  SGLANG_OPT_ERGO_SP_OWNER_DOWN:
+    values: ['1']
+    families: [tp8-megamoe]
+    roles: [agg, prefill]
+    depths: [7]
+    dp: [1]
+    max_chunk: 16384
+    evidence: Companion setting of SGLANG_OPT_ERGO_SP_OWNER_WO.
