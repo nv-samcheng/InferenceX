@@ -336,6 +336,12 @@ def main() -> int:
     else:
         print("Model prefix: <unknown> (using global default thresholds)")
 
+    strict_ergo = False
+    if prefix == "ergo":
+        with contextlib.suppress(OSError, ValueError):
+            info = json.loads(Path(args.meta_env).read_text())
+            if isinstance(info, dict):
+                strict_ergo = info.get("framework") == "sglang" and info.get("precision") == "fp4"
     failed = False
     checked = 0
     selector = args.metric_prefix or "declared task metrics"
@@ -391,6 +397,12 @@ def main() -> int:
             )
             failed = True
             continue
+        if strict_ergo:
+            for task, count in (("gsm8k", 1319), ("gpqa_diamond", 396)):
+                invalid, effective = invalid_effective_count(data, task)
+                if not results.get(task) or invalid or effective != count:
+                    print(f"FAIL: {f} requires {count} samples of {task}", file=sys.stderr)
+                    failed = True
         file_checked = checked
         for task, metrics in results.items():
             invalid_effective, effective = invalid_effective_count(data, task)

@@ -334,6 +334,9 @@ def generate_recipes(
                 # Standalone SRT launches have no CI workflow to supply client inputs.
                 client = recipe["benchmark"]["env"]
                 client.update(
+                    IMAGE=point["image"],
+                    RUNNER_TYPE=point["runner"],
+                    AGENTIC_OUTPUT_DIR="/logs",
                     MODEL=point["model"],
                     MODEL_PREFIX=point["model-prefix"],
                     PRECISION=point["precision"],
@@ -348,6 +351,14 @@ def generate_recipes(
                     AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS="3600",
                     AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID="false",
                     AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING="0",
+                )
+                # The scorer needs the same worker shape and offload versions as CI.
+                client.update(
+                    (name, value)
+                    for name, value in environment.items()
+                    if name.startswith(("PREFILL_", "DECODE_"))
+                    or name
+                    in {"DISAGG", "SPEC_DECODING", "KV_OFFLOAD_BACKEND_METADATA", "ROUTER_METADATA"}
                 )
                 if backend := point.get("kv-offload-backend"):
                     client["KV_OFFLOAD_BACKEND"] = backend["name"]

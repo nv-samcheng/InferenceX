@@ -46,9 +46,24 @@ class SrtRun:
         env.pop("VIRTUAL_ENV", None)
         root = str(repository_root())
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (root, env.get("PYTHONPATH"))))
-        env["INFMAX_WORKSPACE"] = str(request.workspace)
         account = backend.settings.account or env.get("SLURM_ACCOUNT") or cli.default_account()
-        return cls(launch.cluster, backend, request, launch.life, env, srt, account)
+        run = cls(launch.cluster, backend, request, launch.life, env, srt, account)
+        if run.packaged_ergo:
+            env.pop("INFMAX_WORKSPACE", None)
+        else:
+            env["INFMAX_WORKSPACE"] = str(request.workspace)
+        return run
+
+    @property
+    def packaged_ergo(self) -> bool:
+        """This release packages clients and uses an unmodified SRT submodule."""
+        return (
+            self.request.is_agentic
+            and self.request.framework == "sglang"
+            and self.request.model_prefix == "ergo"
+            and self.request.precision == "fp4"
+            and "ergo/sglang/gb300-fp4/agentx/" in self.request.env.get("SRT_RECIPE", "")
+        )
 
     @property
     def workspace(self) -> Path:

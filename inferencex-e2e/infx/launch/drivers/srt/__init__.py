@@ -327,13 +327,25 @@ def run_multinode(launch: Launch) -> int:
         config.write_lane_config(run, lane, checkout, decision, model_paths, frontend_image)
         if rc := run_setup(run, checkout, cpu_power_exporter=decision.cpu):
             return rc
-        infmax = compute_workspace(run, checkout, shared=shared)
-        run.env["INFMAX_WORKSPACE"] = str(infmax)
+        infmax = run.workspace
+        if not run.packaged_ergo:
+            infmax = compute_workspace(run, checkout, shared=shared)
+            run.env["INFMAX_WORKSPACE"] = str(infmax)
 
         recipe = str(checkout.root / BOUND_RECIPE)
         gpu_power, cpu_source, client_env = config.binder_inputs(
             run.cluster, run.srt, lane, request, decision
         )
+        if run.packaged_ergo:
+            client_env.update(
+                AGENTIC_OUTPUT_DIR="/logs",
+                MODEL=request.model,
+                MODEL_PREFIX=request.model_prefix,
+                PRECISION=request.precision,
+                FRAMEWORK=request.framework,
+                IS_AGENTIC="1",
+                IS_MULTINODE="true",
+            )
         if rc := submit.bind_recipe(
             run, checkout, staged, recipe, gpu_power, cpu_source, client_env
         ):

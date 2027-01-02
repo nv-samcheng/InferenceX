@@ -495,6 +495,17 @@ def drop_app_colliding_evals(rows: list[dict]) -> list[dict]:
     return rows
 
 
+def _per_point_native_eval(row: dict) -> bool:
+    """The GB300 Ergo release needs one matched native result for every real concurrency."""
+    return (
+        row.get("model") == "Amazon-FMR/Ergo"
+        and row.get("framework") == "sglang"
+        and row.get("precision") == "fp4"
+        and row.get("scenario-type") == "agentic-coding"
+        and "ergo/sglang/gb300-fp4/agentx/" in row.get("srt-recipe", "")
+    )
+
+
 def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> list[dict]:
     """Choose which rows run evals and return the rows, plus extra gsm8k eval-only rows.
 
@@ -643,6 +654,9 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
             mn_eval_conc[i] = eval_conc
 
     for i, entry in enumerate(matrix_values):
+        if _per_point_native_eval(entry):
+            (mn_eval_conc[i],) = entry[Fields.CONC.value]
+            eval_indices.add(i)
         run_eval = i in eval_indices
         entry[Fields.RUN_EVAL.value] = run_eval
         if run_eval:
@@ -690,6 +704,12 @@ def mark_all_eval_entries(matrix_values: list[dict]) -> list[dict]:
 
     for entry in matrix_values:
         if entry.get(Fields.EVAL_ONLY.value):
+            continue
+        if _per_point_native_eval(entry):
+            (conc,) = entry[Fields.CONC.value]
+            expanded_entries.append(
+                {**entry, Fields.RUN_EVAL.value: True, Fields.EVAL_CONC.value: conc}
+            )
             continue
         automatic_eval = automatic_agentic_vendor_eval(entry)
         if automatic_eval is not None:

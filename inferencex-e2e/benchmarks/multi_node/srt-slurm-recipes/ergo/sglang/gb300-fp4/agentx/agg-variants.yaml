@@ -66,5 +66,7 @@ override_tp8_c96:
         enable-hierarchical-cache: true
         hicache-size: 135
   benchmark:
+    placement:
+      node: dedicated
     env:
       KV_OFFLOAD_DRAM_SIZE: 1080GB

@@ -1,2 +1,4 @@
 agentx-harness==1.0.14
 datasets>=4.7.0
+# Match the InferenceX lock. Arrow 27 rejects large WEKA JSON records.
+pyarrow==26.0.1

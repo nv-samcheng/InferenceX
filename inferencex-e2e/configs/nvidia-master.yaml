@@ -9724,7 +9724,7 @@ qwen3.8next-fp4-b300-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
 
 ergo-fp4-gb300-sglang-agentic-dspark:
-  image: ergo-sglang:gb300-ttft16-v1
+  image: ergo-sglang:gb300-ttft16-v2
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:gb300-nv
@@ -9751,12 +9751,13 @@ ergo-fp4-gb300-sglang-agentic-dspark:
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         conc-list: [96]
+        # Same TP8 service as C1, with a dedicated replay client on the third node.
         srt-recipe: agg-variants.yaml:override_tp8_c96
         worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false }
 
 ergo-fp4-gb300-sglang-agentic-dspark-pd:
   kv-p2p-transfer: mooncake
-  image: ergo-sglang:gb300-ttft16-v1
+  image: ergo-sglang:gb300-ttft16-v2
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:gb300-nv

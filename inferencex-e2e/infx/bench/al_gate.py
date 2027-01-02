@@ -100,7 +100,7 @@ def _measure(
             document["error"] = f"creating the AIPerf runtime exited with code {rc}"
             return rc
         # The venv interpreter needs the same safe sys.path as this one had.
-        environ = {**env, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
+        environ = {**env, "PYTHONPATH": runtime.pythonpath(env), "PYTHONSAFEPATH": "1"}
         runtime.exec_python(["-m", "infx.bench", "al-gate"], environ)
 
     # Client venv only: PyYAML for the curves, Python 3.11 for infx.results and infx.srt_slurm.
@@ -131,6 +131,9 @@ def _measure(
         for prompt in prompts:
             row = {"text": render(prompt, renderer, kwargs, tokenizer), "output_length": MAX_TOKENS}
             sink.write(json.dumps(row, ensure_ascii=False) + "\n")
+    sampling = dict(mode["sampling"])
+    if runtime.prebuilt:
+        sampling["return_spec_tokens_details"] = True
     argv = [
         str(runtime.aiperf), "profile", "--endpoint-type", "completions", "--streaming",
         "--url", server, "--model", env.get("SERVED_MODEL_NAME") or values["MODEL"],
@@ -139,9 +142,11 @@ def _measure(
         "--dataset-sampling-strategy", "sequential", "--request-count", str(len(prompts)),
         "--concurrency", str(speedbench.REPLAY_CONCURRENCY),
         # JSON keeps each value's type; AIPerf guesses the types of key:value pairs.
-        "--extra-inputs", json.dumps(mode["sampling"]),
+        "--extra-inputs", json.dumps(sampling),
         "--server-metrics", *metrics_urls, "--output-artifact-dir", str(raw / "aiperf_artifacts"),
     ]  # fmt: skip
+    if runtime.prebuilt:
+        argv.extend(["--export-level", "raw"])
     before = {url: _scrape(url) for url in metrics_urls}
     (raw / "metrics_before.json").write_text(json.dumps(before, indent=2))
     rc = proc.tee(argv, raw / "aiperf.log", dict(env))
@@ -161,6 +166,22 @@ def _measure(
     (raw / "metrics_after.json").write_text(json.dumps(after, indent=2))
     accepted, verifications = counted or (None, None)
     document.update(accepted_tokens=accepted, verifications=verifications)
+    if runtime.prebuilt:
+        from infx.bench.ergo_acceptance import draft_counts
+
+        if not verifications or accepted is None or accepted < 0:
+            raise BenchError("Missing or invalid draft counters")
+        if export.get("request_count", {}).get("avg") != len(prompts):
+            raise BenchError("Incomplete SPEED-Bench collection")
+        for metric in ("cancelled_request_count", "canceled_request_count", "request_error_rate"):
+            if export.get(metric, {}).get("avg"):
+                raise BenchError(f"Nonzero {metric}")
+        correct, proposed, steps = draft_counts(raw)
+        if steps != verifications:
+            raise BenchError("SPEED-Bench responses disagree with server verification count")
+        document.update(
+            correct_drafts=correct, proposed_drafts=proposed, acceptance_ratio=correct / proposed
+        )
     if not verifications:
         document["status"] = "no-counters" if counted is None else "no-drafting"
         return 0

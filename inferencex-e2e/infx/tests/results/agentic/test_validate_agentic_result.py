@@ -42,8 +42,7 @@ def test_fails_when_request_error_rate_exceeds_limit(tmp_path: Path):
 
     errors = validate_result(artifact_dir, 0.10)
     assert errors == [
-        "aiperf request error rate exceeded the benchmark limit: "
-        "65/67 = 97.015% > 10.000%"
+        "aiperf request error rate exceeded the benchmark limit: 65/67 = 97.015% > 10.000%"
     ]
 
 
@@ -75,3 +74,22 @@ def test_fails_when_aggregate_is_missing(tmp_path: Path):
 
     assert len(errors) == 1
     assert errors[0].endswith("profile_export_aiperf.json not found")
+
+
+def test_strict_replay_checks_raw_and_aggregate_cancellations(tmp_path: Path) -> None:
+    aggregate = {"request_count": {"avg": 12}, "completed_request_count": {"avg": 12}}
+    directory = _write_aggregate(tmp_path, aggregate)
+    raw = directory / "profile_export.jsonl"
+    assert validate_result(directory, 0, check_cancellations=True)
+    raw.write_text("")
+    assert validate_result(directory, 0, check_cancellations=True)
+    raw.write_text(json.dumps({"error": "cancelled"}))
+    assert validate_result(directory, 0, check_cancellations=True)
+    raw.write_text((json.dumps({"error": None}) + "\n") * 12)
+    assert not validate_result(directory, 0, check_cancellations=True)
+    warmup = {"metadata": {"benchmark_phase": "warmup"}}
+    raw.write_text(json.dumps(warmup) + "\n" + raw.read_text())
+    assert not validate_result(directory, 0, check_cancellations=True)
+    aggregate["cancelled_request_count"] = {"avg": 1}
+    (directory / "profile_export_aiperf.json").write_text(json.dumps(aggregate))
+    assert validate_result(directory, 0, check_cancellations=True)

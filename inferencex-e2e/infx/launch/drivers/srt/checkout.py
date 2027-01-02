@@ -92,8 +92,9 @@ def prepare_checkout(run: SrtRun, destination: Path, *, power: bool) -> Checkout
     _git(
         "-c", "advice.detachedHead=false", "clone", "--quiet", "--no-hardlinks", source, destination
     )
-    for patch in sorted((run.workspace / PATCHES).glob("*.patch")):
-        _git("-C", destination, "apply", patch)
+    if not run.packaged_ergo:
+        for patch in sorted((run.workspace / PATCHES).glob("*.patch")):
+            _git("-C", destination, "apply", patch)
     head = _git("-C", destination, "rev-parse", "HEAD", capture=True)
     if head != commit:
         raise LaunchError(f"srt-slurm checkout is at {head}, expected {commit}")

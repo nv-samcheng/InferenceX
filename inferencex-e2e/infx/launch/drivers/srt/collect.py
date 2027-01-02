@@ -332,6 +332,9 @@ def collect(
         if not logs.is_dir():
             event.fail("LogsMissing", f"Logs directory not found at {logs}")
             return 1
+        if run.packaged_ergo:
+            # srtctl persists /logs as job output even with no host checkout mount.
+            infmax = logs
         if status.succeeded and power.dcgm and not (logs / "power").is_dir():
             mark_power_missing(run, logs / "power")
         if not request.eval_only and power.agentx:

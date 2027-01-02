@@ -140,7 +140,7 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
         "RESULT_DIR": str(plan.result_dir),
         "RESULT_FILENAME": plan.result_filename,
         "AGENTIC_OUTPUT_DIR": str(plan.output_dir),
-        "PYTHONPATH": proc.pythonpath(environ),
+        "PYTHONPATH": runtime.pythonpath(environ),
     }
     rc = _download_traces(cfg, runtime, env)
     if rc:
@@ -192,7 +192,10 @@ def _score(plan: Plan, python: str, env: Mapping[str, str], replay_rc: int) -> i
     audit = _power_audit(plan, replay_rc)
     power_rc = _power_adapter(plan, python, env, *audit) if audit else 0
     _results(python, env, "agentic.analyze_benchmark_distributions", artifacts, "-o", result_dir)
-    threshold = ["--failed-request-threshold", FAILED_REQUEST_THRESHOLD]
+    strict = inputs.packaged_ergo(env)
+    threshold = ["--failed-request-threshold", "0" if strict else FAILED_REQUEST_THRESHOLD]
+    if strict:
+        threshold.append("--check-cancellations")
     validation_rc = _results(python, env, "agentic.validate_agentic_result", artifacts, *threshold)
     for failed, message in (
         (replay_rc, f"agentic trace replay exited with code {replay_rc} after writing results"),
@@ -277,6 +280,10 @@ def main(argv: list[str]) -> int:
         rc = bootstrap(runtime)
         if rc:
             return rc
-        environ = {**os.environ, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
+        environ = {
+            **os.environ,
+            "PYTHONPATH": runtime.pythonpath(os.environ),
+            "PYTHONSAFEPATH": "1",
+        }
         runtime.exec_python(["-m", "infx.bench", "agentic", *argv], environ)
     return execute(plan, runtime, os.environ)

@@ -70,3 +70,13 @@ def non_negative_int(name: str, env: Mapping[str, str] = os.environ) -> int:
     if not re.fullmatch(r"[0-9]+", value):
         raise InputError(f"{name} must be a non-negative integer, got {value!r}")
     return int(value)
+
+
+def packaged_ergo(environ: Mapping[str, str]) -> bool:
+    """The FP4 SGLang AgentX deployment requires pre-installed clients."""
+    return (
+        environ.get("MODEL_PREFIX") == "ergo"
+        and environ.get("FRAMEWORK") == "sglang"
+        and environ.get("PRECISION") == "fp4"
+        and environ.get("IS_AGENTIC") == "1"
+    )

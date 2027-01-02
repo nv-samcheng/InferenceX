@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from infx.bench import proc, uv
-from infx.bench.env import BenchError
+from infx.bench.env import BenchError, packaged_ergo
 
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
@@ -23,11 +23,16 @@ class Runtime:
     """Paths of one job's AgentX runtime directory."""
 
     root: Path
+    prebuilt: bool = False
 
     @classmethod
     def for_job(cls, environ: Mapping[str, str]) -> Runtime:
         """``AIPERF_RUNTIME_DIR``, else ``inferencex-agentic-<job>`` in the temp directory."""
         explicit = environ.get("AIPERF_RUNTIME_DIR")
+        if packaged_ergo(environ):
+            return cls(
+                Path(explicit).absolute() if explicit else proc.REPO_ROOT / ".agentx", prebuilt=True
+            )
         if explicit:
             return cls(Path(explicit).absolute())
         job = environ.get("SLURM_JOB_ID") or str(os.getpid())
@@ -58,6 +63,10 @@ class Runtime:
         """The venv's ``hf`` executable."""
         return self.venv / "bin" / "hf"
 
+    def pythonpath(self, environ: Mapping[str, str]) -> str:
+        """Isolate the prebuilt client from the submission interpreter's ABI."""
+        return str(proc.REPO_ROOT) if self.prebuilt else proc.pythonpath(environ)
+
     def active(self) -> bool:
         """Whether this process already runs the venv's python."""
         return Path(sys.executable) == self.python
@@ -73,7 +82,7 @@ def bootstrap(runtime: Runtime) -> int:
     """Create ``runtime``'s venv from scratch; return ``uv venv``'s status, else 0."""
     # Image-owned interpreters must never be deleted or provisioned at launch.
     marker = runtime.root / "image-requirements.txt"
-    if os.environ.get("INFX_AGENTX_PREBUILT") == "1" and not marker.is_file():
+    if (runtime.prebuilt or os.environ.get("INFX_AGENTX_PREBUILT") == "1") and not marker.is_file():
         raise BenchError("Missing AgentX image requirements manifest")
     if marker.is_file():
         if marker.read_bytes() != REQUIREMENTS.read_bytes() or not all(

@@ -72,6 +72,12 @@ def request_al_gate(run: SrtRun) -> None:
     dataset = run.env.get("AL_GATE_DATASET", "")
     workspace = run.workspace.resolve()
     staged = (workspace / dataset).resolve()
+    if run.packaged_ergo:
+        # A separate copy with the same pinned prompt digest is provisioned on the client.
+        if dataset != "al_gate_dataset/speedbench_coding.jsonl":
+            raise LaunchError("Expected the packaged SPEED-Bench prompts for native validation")
+        run.env["EVAL_AL_GATE"] = "true"
+        return
     if (
         dataset
         and not Path(dataset).is_absolute()
@@ -92,12 +98,31 @@ def write_al_gate(run: SrtRun, document: Mapping[str, object]) -> None:
 
 def eval_args(env: Mapping[str, str], command: str) -> list[str]:
     """Post-eval ``--set`` arguments: ``command``, and the WORKLOAD_ENV names set in ``env``."""
+    patterns = WORKLOAD_ENV
+    if env.get("MODEL_PREFIX") == "ergo" and env.get("FRAMEWORK") == "sglang":
+        patterns += (
+            "MODEL",
+            "MODEL_PREFIX",
+            "PRECISION",
+            "FRAMEWORK",
+            "IS_MULTINODE",
+            "SPEC_DECODING",
+            "RUNNER_TYPE",
+            "PREFILL_TP",
+            "PREFILL_EP",
+            "DECODE_TP",
+            "DECODE_EP",
+            "PREFILL_DP_ATTN",
+            "DECODE_DP_ATTN",
+            "PREFILL_NUM_WORKERS",
+            "DECODE_NUM_WORKERS",
+        )
     names = sorted(
         name
         for name, value in env.items()
         if value
         and _SHELL_NAME.fullmatch(name)
-        and any(fnmatch.fnmatchcase(name, pattern) for pattern in WORKLOAD_ENV)
+        and any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
     )
     return [
         "--set",

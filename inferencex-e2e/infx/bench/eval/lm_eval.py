@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Mapping
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -120,10 +121,29 @@ def suite(environ: Mapping[str, str]) -> str:
     return name
 
 
+def _check_preinstalled() -> None:
+    """Require an upstream, noneditable installation at the exact Git revision."""
+    try:
+        origin = json.loads(metadata.distribution("lm-eval").read_text("direct_url.json") or "{}")
+    except (metadata.PackageNotFoundError, ValueError) as exc:
+        raise env.BenchError("Missing lm-eval provenance in the evaluation environment") from exc
+    vcs = origin.get("vcs_info", {})
+    if (
+        origin.get("url", "").removesuffix(".git") != REPOSITORY
+        or vcs.get("vcs") != "git"
+        or vcs.get("commit_id") != REF
+        or origin.get("dir_info", {}).get("editable")
+    ):
+        raise env.BenchError(f"Provision the official lm-eval checkout at {REF} before launch")
+
+
 def prepare(environ: Mapping[str, str]) -> int:
-    """Validate the inputs, install lm-eval, and return every request's context length."""
+    """Validate the inputs and evaluation runtime, then return the model context length."""
     env.require("OPENAI_API_KEY", env=environ)
-    install(environ)
+    if env.packaged_ergo(environ):
+        _check_preinstalled()
+    else:
+        install(environ)
     return context_length(environ)
 
 
@@ -140,7 +160,10 @@ def run(ctx: EvalContext) -> EvalOutcome:
         report, timeout = gpqa_request(ctx)
     except Exception as error:  # noqa: BLE001 - recorded in the report, fails the eval
         report, timeout = {"task": GPQA_TASK, "status": "failed", "reason": f"{error!r}"}, 0
-    if timeout:
+    if env.packaged_ergo(ctx.env) and not timeout:
+        report["status"] = "failed"
+        rc = 1
+    elif timeout:
         try:
             rc = with_gpqa(ctx, max_tokens, report, timeout)
         except Exception as error:  # noqa: BLE001 - recorded in the report, fails the eval
@@ -165,7 +188,7 @@ def _lm_eval(
     timeout: float | None = None,
     request_timeout: int = 1800,
 ) -> int:
-    """Run lm-eval on ``task_files`` into ``output`` with the sitecustomize patch."""
+    """Run lm-eval with the chat client selected for this deployment."""
     model_args = [
         f"model={ctx.model}",
         f"base_url={ctx.base_url}/v1/chat/completions",
@@ -177,8 +200,11 @@ def _lm_eval(
         "tokenized_requests=False",
         f"max_length={ctx.context_length}",
     ]
+    packaged = env.packaged_ergo(ctx.env)
+    module = "infx.bench.eval.ergo_chat" if packaged else "lm_eval"
+    client = "infx-ergo-chat" if packaged else "local-chat-completions"
     argv = [
-        sys.executable, "-m", "lm_eval", "--model", "local-chat-completions",
+        sys.executable, "-m", module, "--model", client,
         "--apply_chat_template", "--tasks", *task_files,
         "--output_path", str(output), "--log_samples",
         "--model_args", ",".join(model_args),
@@ -186,6 +212,8 @@ def _lm_eval(
     ]  # fmt: skip
     if limit := env.optional("EVAL_LIMIT", env=ctx.env):
         argv += ["--limit", limit]
+    if packaged:
+        return proc.call(argv, ctx.env, cwd=proc.REPO_ROOT, timeout=timeout)
     with tempfile.TemporaryDirectory(prefix="lm-eval-patch-") as patch:
         shutil.copyfile(proc.REPO_ROOT / PATCH, Path(patch, "sitecustomize.py"))
         pythonpath = os.pathsep.join([patch, proc.pythonpath(ctx.env)])
@@ -218,7 +246,7 @@ def gpqa_request(ctx: EvalContext) -> tuple[dict[str, Any], int]:
     reason = (
         "custom EVAL_TASKS_DIR" if env.optional("EVAL_TASKS_DIR", env=ctx.env)
         else "batched concurrency" if ctx.batched
-        else f"concurrency < {GPQA_MIN_CONC}" if ctx.concurrency < GPQA_MIN_CONC
+        else f"concurrency < {GPQA_MIN_CONC}" if ctx.concurrency < GPQA_MIN_CONC and not env.packaged_ergo(ctx.env)
         else None
     )  # fmt: skip
     sampling = None if reason else gpqa_sampling(prefix)
@@ -272,6 +300,12 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
         return rc
     [source] = ctx.results_dir.rglob("results*.json")
     results = json.loads(source.read_text())
+    if env.packaged_ergo(ctx.env):
+        for task, expected in (("gsm8k", 1319), (GPQA_TASK, 396)):
+            count = results.get("n-samples", {}).get(task, {}).get("effective")
+            if count != expected or not results["results"].get(task):
+                report["reason"] = f"{task} requires {expected} samples, received {count}"
+                return 1
     metrics = results["results"][GPQA_TASK]
     report.update(
         status="ok",

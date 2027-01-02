@@ -45,7 +45,9 @@ def _metric_avg(aggregate: dict[str, Any], name: str) -> float | None:
     return value
 
 
-def validate_result(artifact_dir: Path, failed_request_threshold: float) -> list[str]:
+def validate_result(
+    artifact_dir: Path, failed_request_threshold: float, *, check_cancellations: bool = False
+) -> list[str]:
     """Return validation errors for an aiperf artifact directory."""
     aggregate_path = _resolve_aggregate_path(artifact_dir)
     if not aggregate_path.is_file():
@@ -60,11 +62,42 @@ def validate_result(artifact_dir: Path, failed_request_threshold: float) -> list
         successes = _metric_avg(aggregate, "request_count")
         errors = _metric_avg(aggregate, "error_request_count") or 0.0
         completed = _metric_avg(aggregate, "completed_request_count")
+        if successes is None:
+            return ["request_count.avg is missing"]
+        if check_cancellations:
+            for metric in ("cancelled_request_count", "canceled_request_count"):
+                if _metric_avg(aggregate, metric):
+                    return [f"nonzero {metric}"]
+            if completed is not None and completed != successes + errors:
+                return ["inconsistent request accounting"]
+            raw = aggregate_path.parent / "profile_export.jsonl"
+            raw_rows = 0
+            with raw.open() as stream:
+                for line in stream:
+                    if not line.strip():
+                        continue
+                    row = json.loads(line)
+                    if (
+                        not isinstance(row, dict)
+                        or row.get("error")
+                        or row.get("cancelled")
+                        or row.get("canceled")
+                    ):
+                        return ["invalid, failed or cancelled raw request"]
+                    meta = row.get("metadata", {})
+                    if not isinstance(meta, dict) or meta.get("cancelled") or meta.get("canceled"):
+                        return ["invalid or cancelled request metadata"]
+                    phase = meta.get("benchmark_phase", "profiling")
+                    if phase == "warmup":
+                        continue
+                    if phase != "profiling":
+                        return ["unexpected request phase"]
+                    raw_rows += 1
+            if raw_rows != successes + errors:
+                return ["raw and aggregate request counts differ"]
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         return [f"failed to read {aggregate_path}: {exc}"]
 
-    if successes is None:
-        return ["request_count.avg is missing"]
     if completed is None:
         completed = successes + errors
     if completed <= 0:
@@ -98,12 +131,17 @@ def main() -> int:
         required=True,
         help="Maximum accepted error fraction, inclusive",
     )
+    parser.add_argument("--check-cancellations", action="store_true")
     args = parser.parse_args()
 
     if not 0 <= args.failed_request_threshold <= 1:
         parser.error("--failed-request-threshold must be between 0 and 1")
 
-    errors = validate_result(args.artifact_dir, args.failed_request_threshold)
+    errors = validate_result(
+        args.artifact_dir,
+        args.failed_request_threshold,
+        check_cancellations=args.check_cancellations,
+    )
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
     return 1 if errors else 0
