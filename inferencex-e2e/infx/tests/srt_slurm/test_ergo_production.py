@@ -70,6 +70,8 @@ def test_ergo_production(tmp_path: Path) -> None:
         run = SrtRun(None, None, request, None, env, None, None)
         assert run.packaged_ergo
         client = recipe["benchmark"]["env"]
+        sizes = {16: "1960GiB", 32: "1960GiB", 96: "1357GB", 192: "3203GB"}
+        assert client.get("KV_OFFLOAD_DRAM_SIZE") == sizes.get(conc)
         assert client.get("KV_P2P_TRANSFER") == ("mooncake" if conc == 192 else None)
         assert plan.output_dir == Path("/logs")
         expected_gpus = {1: 8, 16: 16, 32: 16, 96: 8, 192: 24}[conc]
@@ -135,6 +137,43 @@ def test_image_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 ERGO = {"MODEL_PREFIX": "ergo", "FRAMEWORK": "sglang", "IS_AGENTIC": "1", "PRECISION": "fp4"}
 
 
+def native_logs(source: Path) -> dict:
+    scores = {}
+    for task, count in (("gsm8k", 1319), ("gpqa_diamond", 396)):
+        filters = ["strict-match", "flexible-extract"] if task == "gsm8k" else ["strict-match"]
+        scores[task] = {f"exact_match,{name}": (count - 1) / count for name in filters}
+        suffix = source.stem.removeprefix("results")
+        with source.with_name(f"samples_{task}{suffix}.jsonl").open("w") as stream:
+            for name in filters:
+                for index in range(count):
+                    row = {"doc_id": index, "filter": name, "exact_match": float(index != 0)}
+                    print(json.dumps(row), file=stream)
+    return scores
+
+
+@pytest.mark.parametrize("defect", ["missing", "short", "duplicate", "wrong_filter", "score"])
+def test_ergo_sample_audit(tmp_path: Path, defect: str) -> None:
+    from infx.evals.validate_scores import validate_ergo_samples
+
+    source = tmp_path / "results_run_conc16.json"
+    metrics = native_logs(source)
+    validate_ergo_samples(source, metrics)
+    path = tmp_path / "samples_gsm8k_run_conc16.jsonl"
+    rows = path.read_text().splitlines()
+    if defect == "missing":
+        path.unlink()
+    elif defect == "short":
+        path.write_text("\n".join(rows[:-1]))
+    elif defect == "duplicate":
+        path.write_text("\n".join(rows[:-1] + [rows[-2]]))
+    elif defect == "wrong_filter":
+        path.write_text(rows[0].replace("strict-match", "unknown") + "\n" + "\n".join(rows[1:]))
+    else:
+        metrics["gpqa_diamond"]["exact_match,strict-match"] = 1
+    with pytest.raises((OSError, ValueError)):
+        validate_ergo_samples(source, metrics)
+
+
 @pytest.mark.parametrize("conc", [1, 16, 32, 96, 192])
 @pytest.mark.parametrize("effective", [396, 395])
 def test_ergo_native_coverage(
@@ -147,9 +186,7 @@ def test_ergo_native_coverage(
         assert "PYTHONPATH" not in environ
         result = {
             "n-samples": {"gsm8k": {"effective": 1319}, "gpqa_diamond": {"effective": effective}},
-            "results": {
-                task: {"exact_match,strict-match": 0.9} for task in ("gsm8k", "gpqa_diamond")
-            },
+            "results": native_logs(tmp_path / "results.json"),
         }
         (tmp_path / "results.json").write_text(json.dumps(result))
         return 0
@@ -219,12 +256,27 @@ def test_raw_speed_drafts(tmp_path: Path) -> None:
     packets = [
         {"name": "data", "value": json.dumps({"choices": [{"finish_reason": "stop"}]})},
         {"name": "data", "value": json.dumps({"sglext": {"spec_tokens_details": details}})},
+        {"name": "data", "value": json.dumps({"usage": {"completion_tokens": 7}})},
         {"name": "data", "value": "[DONE]"},
     ]
     row = {"payload": {"prompt": ["question"]}, "status": 200, "responses": [{"packets": packets}]}
     path = directory / "profile_export_raw.jsonl"
     path.write_text(json.dumps(row))
-    assert draft_counts(tmp_path, gamma=7) == (4, 14, 2)
+    assert draft_counts(tmp_path, gamma=7) == (4, 14, 2, 7)
+    for value in [None, True, -1, 1, 8, 6]:
+        packets[-2]["value"] = json.dumps({"usage": {"completion_tokens": value}})
+        path.write_text(json.dumps(row))
+        if value == 6:
+            assert draft_counts(tmp_path, gamma=7) == (4, 14, 2, 6)
+        else:
+            with pytest.raises(BenchError, match="usage"):
+                draft_counts(tmp_path, gamma=7)
+    usage = packets.pop(-2)
+    path.write_text(json.dumps(row))
+    with pytest.raises(BenchError, match="usage"):
+        draft_counts(tmp_path, gamma=7)
+    packets.insert(-1, usage)
+    path.write_text(json.dumps(row))
     with pytest.raises(BenchError, match="Invalid"):
         draft_counts(tmp_path, gamma=8)
     for flag in ("was_cancelled", "context_overflow_skip"):
@@ -238,6 +290,61 @@ def test_raw_speed_drafts(tmp_path: Path) -> None:
     path.write_text(json.dumps(row))
     with pytest.raises(BenchError, match="Missing"):
         draft_counts(tmp_path, gamma=7)
+
+
+def test_ergo_speed_server_accounting() -> None:
+    from infx.bench.ergo_acceptance import reconcile_counters
+
+    def scrape(g, r, v):
+        return {
+            "decode": f"sglang:generation_tokens_total {g}\nsglang:num_requests_total {r}\nsglang:spec_verify_calls_total {v}\n",
+            "prefill": 'sglang:num_requests_total{engine_type="prefill"} 55\n',
+        }
+
+    before = scrape(10, 2, 5)
+    reconcile_counters(before, scrape(17, 3, 7), requests=1, generated=7, verifies=2)
+    for bad in [
+        scrape(18, 4, 7),
+        scrape(7, 3, 7),
+        scrape(17, 3, 8),
+        {},
+        {"decode": "", "prefill": ""},
+    ]:
+        with pytest.raises(BenchError):
+            reconcile_counters(before, bad, requests=1, generated=7, verifies=2)
+
+
+def test_ergo_collect_requires_matching_acceptance(tmp_path: Path) -> None:
+    from infx.launch.artifacts import ArtifactError
+    from infx.launch.drivers.srt.collect import _require_ergo_acceptance
+
+    path = tmp_path / "al_gate_point.json"
+    report = dict(
+        result_filename="point",
+        status="pass",
+        requests=80,
+        completion_tokens=400,
+        acceptance_length=4,
+        ratio=0.9828,
+        acceptance_ratio=0.5,
+    )
+    with pytest.raises(ArtifactError):
+        _require_ergo_acceptance(tmp_path, "point")
+    path.write_text(json.dumps(report))
+    _require_ergo_acceptance(tmp_path, "point")
+    for override in [
+        {"status": "error"},
+        {"status": "below"},
+        {"requests": 79},
+        {"result_filename": "another"},
+        {"acceptance_ratio": None},
+        {"acceptance_ratio": 1.01},
+        {"ratio": 0.9499},
+        {"completion_tokens": -1},
+    ]:
+        path.write_text(json.dumps({**report, **override}))
+        with pytest.raises(ArtifactError):
+            _require_ergo_acceptance(tmp_path, "point")
 
 
 def test_ergo_native_score_gate() -> None:

@@ -167,7 +167,7 @@ def _measure(
     accepted, verifications = counted or (None, None)
     document.update(accepted_tokens=accepted, verifications=verifications)
     if runtime.prebuilt:
-        from infx.bench.ergo_acceptance import draft_counts
+        from infx.bench.ergo_acceptance import draft_counts, reconcile_counters
         from infx.results.agentic.validate_agentic_result import check_strict_export
 
         check_strict_export(export)
@@ -177,11 +177,18 @@ def _measure(
             raise BenchError("Incomplete SPEED-Bench collection")
         if export.get("request_error_rate", {}).get("avg"):
             raise BenchError("Nonzero request_error_rate")
-        correct, proposed, steps = draft_counts(raw, gamma=tokens)
-        if steps != verifications or not (0 <= accepted <= proposed):
+        correct, proposed, steps, generated = draft_counts(raw, gamma=tokens)
+        reconcile_counters(
+            before, after, requests=len(prompts), generated=generated, verifies=steps
+        )
+        if steps != verifications or not (0 <= accepted <= correct):
             raise BenchError("SPEED-Bench responses disagree with server counters")
         document.update(
-            correct_drafts=correct, proposed_drafts=proposed, acceptance_ratio=correct / proposed
+            completion_tokens=generated,
+            requests=len(prompts),
+            correct_drafts=correct,
+            proposed_drafts=proposed,
+            acceptance_ratio=correct / proposed,
         )
     if not verifications:
         document["status"] = "no-counters" if counted is None else "no-drafting"

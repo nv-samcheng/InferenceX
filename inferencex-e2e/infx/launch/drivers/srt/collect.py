@@ -375,6 +375,8 @@ def collect(
             copy_al_gate_result(logs, run.workspace, request.result_filename)
             try:
                 copy_eval_artifacts(logs / "eval_results", run.workspace)
+                if run.packaged_ergo and request.eval_only:
+                    _require_ergo_acceptance(logs, request.result_filename)
             except ArtifactError as error:
                 event.error(error)
                 rc = rc or 1
@@ -382,6 +384,33 @@ def collect(
                 rc = rc or _write_eval_meta(run)
         cleanup_outputs(checkout.root)
     return rc
+
+
+def _require_ergo_acceptance(logs: Path, result_filename: str) -> None:
+    """Let native tasks finish, then require the same job's audited SPEED verdict."""
+    try:
+        verdict = read_object(logs / f"al_gate_{result_filename}.json")
+    except (OSError, ValueError) as exc:
+        raise ArtifactError("Missing or unreadable Ergo acceptance report") from exc
+    length = verdict.get("acceptance_length")
+    fraction = verdict.get("acceptance_ratio")
+    generated = verdict.get("completion_tokens")
+    ratio = verdict.get("ratio")
+    if (
+        verdict.get("result_filename") != result_filename
+        or verdict.get("status") != "pass"
+        or verdict.get("error") is not None
+        or verdict.get("requests") != 80
+        or type(generated) is not int
+        or not 80 <= generated <= 80 * 4096
+        or type(fraction) not in (int, float)
+        or not 0 <= fraction <= 1
+        or type(length) not in (int, float)
+        or not 1 <= length <= 9
+        or type(ratio) not in (int, float)
+        or not 0.95 <= ratio <= 1.05
+    ):
+        raise ArtifactError("Ergo requires a passing acceptance report for all 80 prompts")
 
 
 def _write_eval_meta(run: SrtRun) -> int:

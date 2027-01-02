@@ -23,6 +23,46 @@ def valid_ergo_score(metrics: object) -> bool:
     return type(score) in (int, float) and 0 <= score <= 1
 
 
+def validate_ergo_samples(source: Path, results: dict) -> None:
+    """Reconcile each native task and filter with its matching lm-eval sample export."""
+    # Staging adds the same concurrency suffix to the result and sample filenames.
+    suffix = source.stem.removeprefix("results")
+    for task, count, filters in (
+        ("gsm8k", 1319, ("strict-match", "flexible-extract")),
+        ("gpqa_diamond", 396, ("strict-match",)),
+    ):
+        path = source.with_name(f"samples_{task}{suffix}.jsonl")
+        seen = {name: set() for name in filters}
+        totals = dict.fromkeys(filters, 0)
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError(f"{task} sample must be a JSON object")
+                name, index, score = row.get("filter"), row.get("doc_id"), row.get("exact_match")
+                if (
+                    name not in filters
+                    or type(index) is not int
+                    or not 0 <= index < count
+                    or index in seen[name]
+                    or type(score) not in (int, float)
+                    or score not in (0, 1)
+                ):
+                    raise ValueError(f"{task} has an invalid or duplicate sample")
+                seen[name].add(index)
+                totals[name] += int(score)
+        metrics = results.get(task)
+        for name in filters:
+            score = metrics.get(f"exact_match,{name}") if isinstance(metrics, dict) else None
+            if (
+                len(seen[name]) != count
+                or type(score) not in (int, float)
+                or not 0 <= score <= 1
+                or not math.isclose(score, totals[name] / count, rel_tol=0, abs_tol=1e-8)
+            ):
+                raise ValueError(f"{task} {name} coverage or score disagrees with sample logs")
+
+
 def load_config(path: str) -> dict:
     """Load YAML or JSON thresholds, including legacy flat configs."""
     with open(path) as f:
@@ -406,10 +446,18 @@ def main() -> int:
             failed = True
             continue
         if strict_ergo:
+            try:
+                validate_ergo_samples(Path(f), results)
+            except (OSError, ValueError) as exc:
+                print(f"FAIL: {f} native sample audit failed: {exc}", file=sys.stderr)
+                failed = True
             for task, count in (("gsm8k", 1319), ("gpqa_diamond", 396)):
                 invalid, effective = invalid_effective_count(data, task)
                 if not valid_ergo_score(results.get(task)) or invalid or effective != count:
-                    print(f"FAIL: {f} requires {count} samples and a valid {task} score", file=sys.stderr)
+                    print(
+                        f"FAIL: {f} requires {count} samples and a valid {task} score",
+                        file=sys.stderr,
+                    )
                     failed = True
         file_checked = checked
         for task, metrics in results.items():

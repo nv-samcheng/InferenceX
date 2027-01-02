@@ -301,7 +301,7 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
     [source] = ctx.results_dir.rglob("results*.json")
     results = json.loads(source.read_text())
     if env.packaged_ergo(ctx.env):
-        from infx.evals.validate_scores import valid_ergo_score
+        from infx.evals.validate_scores import valid_ergo_score, validate_ergo_samples
 
         for task, expected in (("gsm8k", 1319), (GPQA_TASK, 396)):
             count = results.get("n-samples", {}).get(task, {}).get("effective")
@@ -311,6 +311,11 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
             if not valid_ergo_score(results["results"].get(task)):
                 report["reason"] = f"{task} requires a valid strict exact-match score"
                 return 1
+        try:
+            validate_ergo_samples(source, results["results"])
+        except (OSError, ValueError) as exc:
+            report["reason"] = f"Native sample audit failed: {exc}"
+            return 1
     metrics = results["results"][GPQA_TASK]
     report.update(
         status="ok",

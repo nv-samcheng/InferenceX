@@ -135,6 +135,7 @@ benchmark:
     AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
     AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
     AGENTIC_WARMUP_GRACE_PERIOD: '3600'
-    KV_OFFLOAD_DRAM_SIZE: 1960GB
+    # Four nodes with four 122.5 GiB stores each (2105 decimal GB).
+    KV_OFFLOAD_DRAM_SIZE: 1960GiB
   placement:
     node: dedicated

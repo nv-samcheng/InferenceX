@@ -7,7 +7,7 @@ a recipe, importing a package or rendering a job does not verify GPU results.
 ```sh
 git clone --branch agentx/ergo-fp4-gb300-source-handoff-0102 --single-branch https://github.com/nv-samcheng/sglang.git
 git clone --branch agentx/ergo-fp4-gb300-source-handoff-0102 --single-branch https://github.com/nv-samcheng/sgl-nvidia-mega.git
-git -C sglang checkout --detach c4cfeac9a022fd4334797dec8f8088194509a1f9
+git -C sglang checkout --detach bc109a5f3f5173ac897bc2cb9f67c56ded5ca604
 git -C sgl-nvidia-mega checkout --detach 649d6a7dc30f1a6ecdb099b2e80e86ba31065710
 git -C InferenceX submodule update --init inferencex-e2e/utils/srt-slurm
 git -C InferenceX submodule status inferencex-e2e/utils/srt-slurm
@@ -18,6 +18,23 @@ Require unmodified tracked files and NVIDIA/srt-slurm
 `ecadb98b869fd2820708ce2f1a3c42ec18a1fa3f`. Never install from a previous run.
 
 ## Server provisioning
+
+**ARM64 release is blocked.** The project wheels and router build, but the
+stock server environment has two independent third-party packaging problems.
+
+* Torch 2.15.0+cu134 requires nvidia-cusparselt-cu13 0.8.1. Its Arm wheel
+  advertises an internal `manylinux2014_sbsa` platform that both dependency
+  checkers reject on aarch64.
+* FlashInfer Python 0.7.7 and torch-c-dlpack-ext 0.1.5 install different
+  versions of the same top-level `build_backend.py`. One installed file
+  fails its wheel RECORD check whichever package installs last.
+
+Require upstream packages with compatible tags and disjoint or identical
+files before release. Do not retag wheels, bypass checks, drop transitive
+dependencies or repair installed files. Revalidate the pins on clean Arm
+hardware after any upstream change. A separate loader check also requires
+the system dynamic linker to find the driver and CUDA runtime libraries in
+a new process. Configure those prerequisites at provisioning time.
 
 Use a fresh ARM64 Linux environment with CUDA 13.4.1 development tools,
 cuDNN, Python 3.12 development headers and venv, uv, git, curl, a C++20
@@ -47,11 +64,29 @@ uv pip install --no-deps --default-index https://flashinfer.ai/whl/ 'flashinfer-
 uv pip install --extra-index-url https://download.pytorch.org/whl/cu134 --index-strategy unsafe-best-match \
   --extra-index-url https://docs.sglang.ai/whl/cu134/ wheels/*.whl 'sglang[ergo]==1.0.0.dev0+ergo.2' 'torch==2.15.0+cu134'
 uv pip check
+python -I -m pip check
+python -I - <<'PY'
+from base64 import urlsafe_b64encode
+from hashlib import sha256
+from importlib.metadata import distribution
+
+for package in ("flashinfer-python", "torch-c-dlpack-ext"):
+    dist = distribution(package)
+    if not dist.files:
+        raise SystemExit(f"Missing RECORD for {package}")
+    for entry in dist.files:
+        if str(entry) == "build_backend.py":
+            digest = urlsafe_b64encode(sha256(entry.locate().read_bytes()).digest()).decode().rstrip("=")
+            if not entry.hash or entry.hash.mode != "sha256" or digest != entry.hash.value:
+                raise SystemExit(f"{package} RECORD mismatch for {entry}")
+PY
 sha256sum wheels/*.whl
 FLASHINFER_CUDA_ARCH_LIST=10.3a python -I sgl-nvidia-mega/test_ergo_install.py
 python -I -c 'from sglang.srt.presets.ergo import check_install; check_install()'
 sgl-router --version
-command -v mooncake_master
+python -I -c 'import ctypes; ctypes.CDLL("libcuda.so.1"); ctypes.CDLL("libcudart.so.13")'
+mooncake_master --version
+python -I -m mooncake.mooncake_store_service --help
 python -I -m sglang.launch_server --help
 deactivate
 ```
@@ -73,10 +108,18 @@ for submission. Supply a runner inventory for the site with
 
 ```bash
 cd InferenceX/inferencex-e2e
+set -e
 uv sync --frozen --no-editable --extra recipes
 uv pip install ./utils/srt-slurm
 .venv/bin/infx generate --config-key 'ergo-fp4-gb300-sglang*' --output-dir ergo-recipes
 make -C utils/srt-slurm setup ARCH=aarch64
+counter_file=dcgm-counters-noprof.csv
+source_file="benchmarks/multi_node/srt-slurm-recipes/configs/$counter_file"
+site_file="utils/srt-slurm/configs/$counter_file"
+if [ ! -e "$site_file" ] && [ ! -L "$site_file" ]; then
+  install -m 0644 "$source_file" "$site_file"
+fi
+cmp "$source_file" "$site_file"
 ```
 
 The setup target writes `utils/srt-slurm/srtslurm.yaml`. Verify that
@@ -128,6 +171,10 @@ the published per-GPU metrics. Record the client placement separately.
 
 For C192 the allocation order is two prefill nodes, four decode nodes and
 the client. Keep the Slurm job node list visible to the workers.
+For by-use cost accounting the configured C16 and C32 host pools are
+1960 GiB (2105 decimal GB), C96 is nominally 1357 GB including draft
+storage, and C192 is 3203 GB for prefill. These estimates exclude dynamic
+decode backups. Keep historical fixed-price measurements separate.
 
 ## Client provisioning
 
@@ -174,18 +221,27 @@ SRTSLURM_CONFIG="$site" .venv/bin/srtctl render -f "$recipe" --to rendered-c1 --
 UV_NO_EDITABLE=1 UV_FROZEN=1 UV_OFFLINE=1 UV_NO_BUILD=1 UV_PYTHON_DOWNLOADS=never \
   SRTSLURM_CONFIG="$site" .venv/bin/srtctl apply -f "$recipe" --serve-only \
   --set model.container="${IMAGE:?site artifact required}" --set identity.container.image="$IMAGE" \
-  --set benchmark.env.IMAGE="$IMAGE"
+  --set benchmark.env.IMAGE="$IMAGE" \
+  --set telemetry.dcgm_exporter.container_image="${DCGM_IMAGE:?site exporter required}"
 ```
 
-Define IMAGE as the site's artifact reference before submission. A service
+Define IMAGE as the site's artifact reference and DCGM_IMAGE as the site's
+registered DCGM exporter reference before submission. Confirm that the
+counter CSV is mounted under `/configs` for the exporter. A service
 start alone is a readiness check. For each fresh service, the native
 InferenceX evaluation uses one concurrency per invocation, 1,319 GSM8K
 and 396 GPQA Diamond samples plus independent SPEED-Bench acceptance
 measurements. The SPEED report stores accepted and offered draft tokens from the server's
 per-request speculative details. Use `acceptance_ratio` for that fraction.
 The existing `ratio` field compares measured length with the golden length.
-Check the separate report even when the job succeeds, as CI treats that gate
-as report-only.
+The benchmark stage records a verdict and lets native tasks run. The
+packaged Ergo multi-node eval collector then requires a passing report
+from that job covering all 80 prompts at concurrency 64. Keep all final
+usage chunks and the generation workers' before and after metrics. Preserve
+the matching sample JSONL files with the result JSON to reconcile scores
+for both GSM8K filters and the GPQA Diamond strict filter. Do not publish
+restricted prompts or raw samples.
+
 For standalone timed replay omit `--serve-only` and keep each recipe's
 3,600 seconds and real acceptance. Use the same site reference for both
 container fields and the benchmark metadata. Collect the raw
@@ -193,7 +249,9 @@ JSONL and aggregate from the persisted job logs. Require complete request
 accounting and zero failures and cancellations, including server logs.
 
 The separate CI throughput planner uses golden lengths 4.07 for block 7 and
-4.28 for block 8. Compare only runs with the same method. Save per-run
+4.28 for block 8. The historical block curve and the selected standard
+verifier have different identities. A local ratio cannot certify official
+acceptance. Keep any future change of method in a separate series. Save per-run
 P90 chart and raw tokens/s/user, P90 TTFT, total tokens per dollar,
 client placement, cold-start evidence, package origins and checksums.
 No source-level check alone certifies numerical quality or throughput.

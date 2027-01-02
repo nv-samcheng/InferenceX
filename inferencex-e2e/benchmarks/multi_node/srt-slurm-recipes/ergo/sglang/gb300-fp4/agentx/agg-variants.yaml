@@ -69,4 +69,6 @@ override_tp8_c96:
     placement:
       node: dedicated
     env:
-      KV_OFFLOAD_DRAM_SIZE: 1080GB
+      # Nominal full-index draft storage in addition to the target HiCache.
+      # Round 8 * 135 * (1 + 2560 / (4096 + 0.24 * 24576)) to decimal GB.
+      KV_OFFLOAD_DRAM_SIZE: 1357GB
