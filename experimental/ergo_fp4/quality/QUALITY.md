@@ -67,6 +67,15 @@ python3.11 -B "$diag/native_limits.py" --expected 396 "$NATIVE/server.log" "$NAT
 
 Expect zero markers in native runs without GPQA. Inspect counts at the cap, unknown finish reasons, requests below the cap with a length stop and any missing, malformed or duplicate markers. A valid count does not establish accuracy, unique question coverage or speculative acceptance. Use the official native report for those checks.
 
+For a **fleet** Native run with GPQA, use the following instead of the single-worker Native command. Run it on the complete directory after shutdown, without changing the deployment to enable logging.
+
+```bash
+python3.11 -B "$diag/test_fleet_native_limits.py"
+python3.11 -B "$diag/fleet_native_limits.py" "$NATIVE"
+```
+
+The fleet diagnostic binds the layout and GPQA report to the Native job. It checks each aggregate or decode head against its own admissions, counting each request once across its eight attention ranks. `server.log` belongs to the first generating head, not necessarily rank zero. One-token prefill handoffs are counted separately, never as answers. Inspect `answer_counts` for `length_at_cap` separately from `stop_at_cap`; reaching the limit does not itself prove a length stop. Exit 0 means the marker counts agree, 1 means missing or inconsistent evidence (including logging disabled), and 2 means invalid or unsupported inputs. An empty count with logging disabled means **unknown**. Markers have no question identifiers; these checks cannot detect a missing marker replaced by a duplicate on the same worker and do not affect scoring.
+
 For offline verification, set `RUN` to the collected native run directory, and `RELEASE` to the matching staged release. Use the Python 3.11 AgentX client environment with the same InferenceX revision. The audit reads existing artifacts without launching inference or rewriting results.
 
 ```bash
