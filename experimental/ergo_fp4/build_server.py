@@ -32,6 +32,10 @@ POLICIES = {
 }
 PACKAGES = {"sglang": "sglang", "sgl_nvidia_mega": "sgl_nvidia_mega", "sgl_deep_gemm": "deep_gemm"}
 STRICT_RUNTIME = "SGLANG_ENABLE_ERGO_STRICT_RUNTIME"
+GENERAL_PLUGINS = {
+    "nvidia_megakernel": "sgl_nvidia_mega.plugin:register",
+    "msa": "sglang_msa_mono:register_specs",
+}
 
 
 def runtime_env(baseline: bool) -> dict[str, str]:
@@ -217,6 +221,7 @@ def verify(runtime: Path, report: Path, *, cpu_only: bool) -> None:
             raise RuntimeError(f"Stale distribution: {dist}")
         data["versions"][dist] = package.version
     if not data["source"]["baseline"]:
+        data["plugins"] = check_plugins(site)
         result = subprocess.check_output(
             [sys.executable, "-IB", runtime / "test_ergo_install.py"], text=True
         )
@@ -243,6 +248,38 @@ def verify(runtime: Path, report: Path, *, cpu_only: bool) -> None:
         stream.write("\n")
 
 
+def check_plugins(site: Path) -> dict:
+    environ = importlib.import_module("sglang.srt.environ")
+    envs = environ.envs
+    if (
+        envs.SGLANG_ENABLE_ERGO_STRICT_RUNTIME.get() is not True
+        or environ.ERGO_STRICT_RUNTIME is not True
+    ):
+        raise RuntimeError("SGLang was not imported in strict runtime mode")
+    if envs.SGLANG_PLUGINS.is_set() or envs.SGLANG_PLATFORM.is_set():
+        raise RuntimeError("Unexpected SGLang plugin selector")
+    if importlib.metadata.entry_points(group="sglang.srt.platforms"):
+        raise RuntimeError("Unexpected external SGLang platform plugin")
+    plugins = importlib.import_module("sglang.srt.plugins")
+    Path(plugins.__file__).resolve(strict=True).relative_to(site / "sglang")
+    entries = importlib.metadata.entry_points(group="sglang.srt.plugins")
+    available = {ep.name: ep.value for ep in entries}
+    if len(entries) != len(GENERAL_PLUGINS) or available != GENERAL_PLUGINS:
+        raise RuntimeError(f"Unexpected SGLang general plugin entry points: {entries}")
+
+    # launch_server invokes the loader before argument parsing; imports alone miss this path.
+    plugins.load_plugins()
+    result = {
+        "available": available,
+        "imported": sorted(ep.module for ep in entries if ep.module in sys.modules),
+        "registered": len(plugins.HookRegistry._hooks),
+        "patched": len(plugins.HookRegistry._patched),
+    }
+    if result["imported"] or result["registered"] or result["patched"]:
+        raise RuntimeError(f"Unexpected general plugin activity in strict mode: {result}")
+    return result
+
+
 def check_imports(data: dict, site: Path) -> None:
     modules = (
         *data["package_files"],
@@ -254,8 +291,7 @@ def check_imports(data: dict, site: Path) -> None:
         path = Path(importlib.import_module(name).__file__).resolve(strict=True)
         path.relative_to(site / name.partition(".")[0])
         data["imports"][name] = str(path)
-    environ = importlib.import_module("sglang.srt.environ")
-    envs = environ.envs
+    envs = importlib.import_module("sglang.srt.environ").envs
     data["draft_options"] = {
         "fp8_nextn_moe": envs.SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE.get(),
         "greedy_draft": envs.SGLANG_DSPARK_USE_GREEDY_DRAFT.get(),
@@ -263,11 +299,6 @@ def check_imports(data: dict, site: Path) -> None:
     if any(value is not False for value in data["draft_options"].values()):
         raise RuntimeError("Unexpected draft precision or sampling configuration")
     if not data["source"]["baseline"]:
-        if (
-            envs.SGLANG_ENABLE_ERGO_STRICT_RUNTIME.get() is not True
-            or environ.ERGO_STRICT_RUNTIME is not True
-        ):
-            raise RuntimeError("SGLang was not imported in strict runtime mode")
         planner = importlib.import_module("sglang.srt.layers.attention.trtllm_mha_prims_ts_early")
         prims = planner.packaged_decode()
         path = Path(prims.__file__).resolve(strict=True)

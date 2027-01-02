@@ -15,8 +15,9 @@ umask 077
 export SRC="$PWD"
 [[ $IX_SHA =~ ^[0-9a-f]{40}$ ]]
 export IX_SHA
-ix_branch=ergo-fp4-gb300-release-01a2cf81-r2
-server_branch=ergo-fp4-gb300-release-01a2cf81-r1
+ix_branch=ergo-fp4-gb300-release-01a2cf81-r3
+sglang_branch=ergo-fp4-gb300-release-01a2cf81-r3
+mega_branch=ergo-fp4-gb300-release-01a2cf81-r1
 git clone --depth=1 --no-checkout --single-branch --branch "$ix_branch" \
     https://github.com/nv-samcheng/InferenceX.git InferenceX
 export IX="$SRC/InferenceX"
@@ -32,6 +33,10 @@ export RECIPE="$IX/experimental/ergo_fp4"
 source "$IX/inferencex-e2e/benchmarks/check_env.sh"
 check_env_vars IX_SHA SRC IX RECIPE
 for repo in sglang sgl-nvidia-mega; do
+    case "$repo" in
+        sglang) server_branch=$sglang_branch ;;
+        sgl-nvidia-mega) server_branch=$mega_branch ;;
+    esac
     sha=$(python -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
         "$RECIPE/server_pins.json" "$repo")
     [[ $sha =~ ^[0-9a-f]{40}$ ]]
@@ -161,6 +166,15 @@ invariant, not a role override. The unmodified control leaves it unset.
 Check `runtime_env` in the build, preflight and launch plan, and `build`
 in every server-rank record and child attestation. The AgentX and evaluation
 clients do not import the serving stack or use this flag.
+
+Before allocating GPUs, verify `plugins` in the optimized `preflight.json`.
+`available` must list exactly the installed Mega wheel's `nvidia_megakernel`
+(`sgl_nvidia_mega.plugin:register`) and the pinned image's `msa`
+(`sglang_msa_mono:register_specs`). The verifier runs SGLang's `load_plugins()`
+in strict mode. Both modules must remain unloaded (`imported: []`) and both
+`registered` and `patched` must be zero. Require the same result from every
+`build-<rank>.json`. Use built-in platform selection: no `sglang.srt.platforms`
+entry points and neither `SGLANG_PLUGINS` nor `SGLANG_PLATFORM` set.
 
 Keep the build log, wheels and receipts. CPU-only verification checks package
 resolution, versions, file digests, the native extension and dispatch policies
