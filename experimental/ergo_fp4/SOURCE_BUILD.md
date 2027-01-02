@@ -9,13 +9,15 @@ The commands below fetch the specified commits even when the branch heads have m
 
 ## Optimized release
 
+These network clone commands require published branches. Verify that each branch is available before using them. A local-only candidate is not reproducible from the forks.
+
 ```bash
 set -eo pipefail
 umask 077
 export SRC="$PWD"
 [[ $IX_SHA =~ ^[0-9a-f]{40}$ ]]
 export IX_SHA
-ix_branch=ergo-fp4-gb300-release-01a2cf81-r3
+ix_branch=ergo-fp4-gb300-release-01a2cf81-r4
 sglang_branch=ergo-fp4-gb300-release-01a2cf81-r3
 mega_branch=ergo-fp4-gb300-release-01a2cf81-r1
 git clone --depth=1 --no-checkout --single-branch --branch "$ix_branch" \

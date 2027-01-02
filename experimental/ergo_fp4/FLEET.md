@@ -4,17 +4,17 @@
 
 | Point | Clients | Layout | Serving GPUs | Allocated GPUs | Golden AL |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `fleetc40exactpoolb` | 40 | 7x agg TP8 EP8 | 56 | 60 | 4.07 |
-| `fleetc44exactpool` | 44 | 8x agg TP8 EP8 | 64 | 68 | 4.07 |
-| `fleetc56overflowc` | 56 | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 4.07 |
-| `fleetc57overflowc` | 57 | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 4.07 |
-| `fleetc63twinpd` | 63 | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 4.07 |
-| `fleetc137xsptwin` | 137 | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 4.07 |
-| `fleetc66xspwide` | 66 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
-| `fleetc172widefastpd` | 172 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.07 |
-| `fleetc200directpd` | 200 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
-| `fleetc380twinwidepdb` | 380 | 2x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 32 | 36 | 4.07 |
-| `fleetc180fastpd` | 180 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.07 |
+| `fleetc40exactpoolb` | 40 | 7x agg TP8 EP8 | 56 | 60 | 4.03 |
+| `fleetc44exactpool` | 44 | 8x agg TP8 EP8 | 64 | 68 | 4.03 |
+| `fleetc56overflowc` | 56 | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 4.03 |
+| `fleetc57overflowc` | 57 | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 4.03 |
+| `fleetc63twinpd` | 63 | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 4.03 |
+| `fleetc137xsptwin` | 137 | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 4.03 |
+| `fleetc66xspwide` | 66 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.03 |
+| `fleetc172widefastpd` | 172 | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 4.03 |
+| `fleetc200directpd` | 200 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.03 |
+| `fleetc380twinwidepdb` | 380 | 2x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 32 | 36 | 4.03 |
+| `fleetc180fastpd` | 180 | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 4.03 |
 <!-- points -->
 
 ## Recipe format

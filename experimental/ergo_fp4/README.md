@@ -4,20 +4,19 @@ Use one named point from [fleet.yaml](fleet.yaml) or [points.yaml](points.yaml) 
 
 The renderer merges the template and overrides using InferenceX's SRT merge rules. It resolves the [golden DSpark acceptance curve](../../inferencex-e2e/infx/golden_al_distribution/README.md) from the resulting block size and thinking mode. AgentX uses the real draft token with simulated acceptance. Native validation removes the simulation controls. Both deployments use the original model checkpoints, BF16 activations, FP32 LM head, FP8 E4M3 full-attention cache and BF16 sliding-window cache.
 
-The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution/identities.yaml#L40-L51) matches model prefix `ergo` and method `dspark` to `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block`. The MXFP8 label describes the upstream reference collection. The [GB300 serving recipe](../../inferencex-e2e/configs/nvidia-master.yaml#L9770-L9779) retains the original FP4 target and BF16 draft weights.
+The [InferenceX curve selector](../../inferencex-e2e/infx/golden_al_distribution/identities.yaml#L40-L64) matches `ergo`, `dspark` and standard verification to [the probabilistic standard curve](../../inferencex-e2e/infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml). `speculative-dspark-block-size` sets draft depth, **not** block verification. At depth 7 with thinking on, the standard target is 4.03. Omitting the verifier selects the block collection (4.07), which is not valid for these servers. The MXFP8 label describes the reference collection. The [GB300 serving recipe](../../inferencex-e2e/configs/nvidia-master.yaml#L9770-L9779) retains the original FP4 target and BF16 draft weights.
 
 ## Reproduction scope
 
 The seven routed release configurations in [FLEET.md](FLEET.md#release-routing)
-reproduce a fixed protocol, **not an official InferenceX submission**. Keep
-AgentX 1.0.14 and this checkout's curve selector for both timing and the
-Native gate. The `block` in the curve name describes the collection, not
-a request to enable block verification in the engine.
+use AgentX 1.0.15 and PyArrow 26.0.1 in an [isolated client](BUILD_INPUTS.md)
+for timing and Native SPEED-Bench. This matches the
+[Ergo harness constraint](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/configs/agentx-harness-versions.yaml#L6)
+and [standard verification selector](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/infx/golden_al_distribution/identities.yaml#L79-L90)
+at upstream revision `455bd6599eb85657cc5be5ae7502edfca42ada8d`.
+Use the release commands, not the repository-wide client bootstrap.
 
-For comparison, upstream InferenceX at `455bd6599eb85657cc5be5ae7502edfca42ada8d`
-requires [AgentX `~=1.0.15` for Ergo](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/configs/agentx-harness-versions.yaml#L6)
-and [selects a different curve for standard verification](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/infx/golden_al_distribution/identities.yaml#L79-L90).
-At depth 7 with thinking on, the two targets are 4.07 here and 4.03 upstream.
+These standalone experiments are **not an official InferenceX submission**.
 The [upstream checklist](https://github.com/SemiAnalysisAI/InferenceX/blob/455bd6599eb85657cc5be5ae7502edfca42ada8d/inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md#L70-L77)
 also requires upstream recipe coverage and running the engine image as
 shipped absent a waiver. The offline source wheels here test the branches,
@@ -36,17 +35,17 @@ Choose one point per deployment. The suffix `baseline` selects [unmodified upstr
 
 | Point | Clients | TP = EP = serving GPUs | Allocated GPUs | Max running requests | DSpark block | Golden AL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tp8c1baseline` | 1 | 8 | 8 | 1 | 7 | 4.07 |
-| `tp8c4baseline` | 4 | 8 | 8 | 14 | 7 | 4.07 |
-| `tp8c8baseline` | 8 | 8 | 8 | 14 | 7 | 4.07 |
-| `tp8c16baseline` | 16 | 8 | 8 | 24 | 7 | 4.07 |
-| `tp8c32baseline` | 32 | 8 | 12 | 36 | 7 | 4.07 |
-| `tp4c64baseline` | 64 | 4 | 4 | 48 | 6 | 3.96 |
-| `tp8c1template` | 1 | 8 | 8 | 1 | 7 | 4.07 |
-| `tp8c4gatetile` | 4 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c36template` | 36 | 8 | 12 | 36 | 7 | 4.07 |
-| `tp8c10gatefour` | 10 | 8 | 8 | 4 | 7 | 4.07 |
-| `tp8c36stockiv` | 36 | 8 | 12 | 36 | 7 | 4.07 |
+| `tp8c1baseline` | 1 | 8 | 8 | 1 | 7 | 4.03 |
+| `tp8c4baseline` | 4 | 8 | 8 | 14 | 7 | 4.03 |
+| `tp8c8baseline` | 8 | 8 | 8 | 14 | 7 | 4.03 |
+| `tp8c16baseline` | 16 | 8 | 8 | 24 | 7 | 4.03 |
+| `tp8c32baseline` | 32 | 8 | 12 | 36 | 7 | 4.03 |
+| `tp4c64baseline` | 64 | 4 | 4 | 48 | 6 | 3.88 |
+| `tp8c1template` | 1 | 8 | 8 | 1 | 7 | 4.03 |
+| `tp8c4gatetile` | 4 | 8 | 8 | 4 | 7 | 4.03 |
+| `tp8c36template` | 36 | 8 | 12 | 36 | 7 | 4.03 |
+| `tp8c10gatefour` | 10 | 8 | 8 | 4 | 7 | 4.03 |
+| `tp8c36stockiv` | 36 | 8 | 12 | 36 | 7 | 4.03 |
 
 ## Bitwise identity
 
@@ -153,7 +152,7 @@ python -B -m unittest discover -s experimental/ergo_fp4
 
 1. Follow [source checkout and packing](SOURCE_BUILD.md#optimized-release) in an empty directory with the reported InferenceX SHA. Keep the environment variables and fresh checkouts. Set `R` to a new shared directory mounted on all job hosts.
 2. Use the [prebuilt image and snapshots](RUN_ON_SLURM.md#site-inputs). Reuse a verified ARM64 squashfs with its recorded `base.sha256`. If an import is needed, the commands here pin the ARM64 child manifest, not a new image build.
-3. [Build and install the server](SOURCE_BUILD.md#build-and-install-offline) once on CPU in that image. [Prepare the benchmark inputs](BUILD_INPUTS.md) once on networked ARM64 CPU. This includes the [Native environment](quality/QUALITY.md), CPython 3.11.18 and [locked AgentX 1.0.14](requirements-client.txt), all 393 Weka sessions and verified Arrow shards.
+3. [Build and install the server](SOURCE_BUILD.md#build-and-install-offline) once on CPU in that image. [Prepare the benchmark inputs](BUILD_INPUTS.md) once on networked ARM64 CPU. This includes the [Native environment](quality/QUALITY.md), CPython 3.11.18 and [locked AgentX 1.0.15](requirements-client.txt), all 393 Weka sessions and verified Arrow shards.
 
 ```bash
 set -eo pipefail

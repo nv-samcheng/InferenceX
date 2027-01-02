@@ -25,20 +25,20 @@ These experiments were catalogued before the first deployment of this revision. 
 
 | MI355X target | Clients | Point | Layout | Serving GPUs | Reserved GPUs | DSpark block | Golden AL |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | 40 | `fleetc40exactpoolb` | 7x agg TP8 EP8 | 56 | 60 | 7 | 4.07 |
-| 1 | 44 | `fleetc44exactpool` | 8x agg TP8 EP8 | 64 | 68 | 7 | 4.07 |
-| 4 | 56 | `fleetc56overflowc` | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 7 | 4.07 |
-| 4 | 57 | `fleetc57overflowc` | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 7 | 4.07 |
-| 4 | 4 | `tp8c4gatetile` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 8 | 63 | `fleetc63twinpd` | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 7 | 4.07 |
-| 8 | 10 | `tp8c10gatefour` | TP8 EP8 | 8 | 8 | 7 | 4.07 |
-| 16 | 137 | `fleetc137xsptwin` | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 7 | 4.07 |
-| 16 | 66 | `fleetc66xspwide` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.07 |
-| 32 | 172 | `fleetc172widefastpd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.07 |
-| 32 | 36 | `tp8c36stockiv` | TP8 EP8 | 8 | 12 | 7 | 4.07 |
-| 64 | 200 | `fleetc200directpd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
-| 64 | 380 | `fleetc380twinwidepdb` | 2x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 32 | 36 | 7 | 4.07 |
-| 64 | 180 | `fleetc180fastpd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.07 |
+| 1 | 40 | `fleetc40exactpoolb` | 7x agg TP8 EP8 | 56 | 60 | 7 | 4.03 |
+| 1 | 44 | `fleetc44exactpool` | 8x agg TP8 EP8 | 64 | 68 | 7 | 4.03 |
+| 4 | 56 | `fleetc56overflowc` | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 7 | 4.03 |
+| 4 | 57 | `fleetc57overflowc` | 7x agg TP8 EP8 + 1x agg variant TP8 EP8 | 64 | 64 | 7 | 4.03 |
+| 4 | 4 | `tp8c4gatetile` | TP8 EP8 | 8 | 8 | 7 | 4.03 |
+| 8 | 63 | `fleetc63twinpd` | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 7 | 4.03 |
+| 8 | 10 | `tp8c10gatefour` | TP8 EP8 | 8 | 8 | 7 | 4.03 |
+| 16 | 137 | `fleetc137xsptwin` | 1x prefill TP8 EP8 + 2x decode TP16 DP2 EP16 | 40 | 44 | 7 | 4.03 |
+| 16 | 66 | `fleetc66xspwide` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.03 |
+| 32 | 172 | `fleetc172widefastpd` | 1x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 24 | 28 | 7 | 4.03 |
+| 32 | 36 | `tp8c36stockiv` | TP8 EP8 | 8 | 12 | 7 | 4.03 |
+| 64 | 200 | `fleetc200directpd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.03 |
+| 64 | 380 | `fleetc380twinwidepdb` | 2x prefill TP8 EP8 + 1x decode TP16 DP2 EP16 | 32 | 36 | 7 | 4.03 |
+| 64 | 180 | `fleetc180fastpd` | 1x prefill TP8 EP8 + 1x decode TP8 EP8 | 16 | 20 | 7 | 4.03 |
 
 Preserve all trials, including failed ones. Identify any alternate selected after observing results. Lock one full recipe fingerprint and the three source revisions for each selected point, then repeat the [clean build](SOURCE_BUILD.md), timed deployment and native validation from a new directory. Retain both trial records and count only levels reached on both runs for the same MI355X target.
 
