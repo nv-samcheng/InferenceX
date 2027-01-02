@@ -15,8 +15,9 @@ umask 077
 export SRC="$PWD"
 [[ $IX_SHA =~ ^[0-9a-f]{40}$ ]]
 export IX_SHA
-branch=ergo-fp4-gb300-release-01a2cf81-r1
-git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
+ix_branch=ergo-fp4-gb300-release-01a2cf81-r2
+server_branch=ergo-fp4-gb300-release-01a2cf81-r1
+git clone --depth=1 --no-checkout --single-branch --branch "$ix_branch" \
     https://github.com/nv-samcheng/InferenceX.git InferenceX
 export IX="$SRC/InferenceX"
 git -C "$IX" fetch --depth=1 origin "$IX_SHA"
@@ -34,7 +35,7 @@ for repo in sglang sgl-nvidia-mega; do
     sha=$(python -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
         "$RECIPE/server_pins.json" "$repo")
     [[ $sha =~ ^[0-9a-f]{40}$ ]]
-    git clone --depth=1 --no-checkout --single-branch --branch "$branch" \
+    git clone --depth=1 --no-checkout --single-branch --branch "$server_branch" \
         "https://github.com/nv-samcheng/$repo.git" "$SRC/$repo"
     git -C "$SRC/$repo" fetch --depth=1 origin "$sha"
     git -C "$SRC/$repo" checkout --detach "$sha"

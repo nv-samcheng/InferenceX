@@ -210,7 +210,7 @@ Review both `launch-plan.json` files before allocation. These contain the actual
 
 Run the [Slurm steps](RUN_ON_SLURM.md) separately for both keys with the corresponding manifest hashes. Each serving host verifies the preinstalled server archive before starting SGLang. Use a fresh server, scratch directory and results directory per deployment. The front end serves direct HTTP on the head rank, through a router for fleet points. A dedicated client host, when configured, contributes zero serving GPUs.
 
-The timed client uses the [AgentX profile](../../inferencex-e2e/docs/agentx-standalone.md) with an uncapped trace, seed 42, 10 warmup requests per lane, a 3,600-second warmup grace and a 3,600-second profiling window. Fleet profiles explicitly allow `--benchmark-grace-period 600` instead of the 30-second default. This is a **drain limit**, not more send time. Disclose it when comparing runs. Throughput includes the actual drain through the last response. The client checks the command against InferenceX replay generation, records the exact invocation and runs the InferenceX scorer. This standalone deployment has no power producer and sets `REQUIRE_POWER=0`. Do not report power efficiency from these runs.
+The timed client uses the [AgentX profile](../../inferencex-e2e/docs/agentx-standalone.md) with an uncapped trace, seed 42, 10 warmup requests per lane, a 3,600-second warmup grace and a 3,600-second profiling window. Fleet profiles explicitly allow `--benchmark-grace-period 480` instead of the 30-second default. This is a **drain limit**, not more send time. Disclose it when comparing runs. Throughput includes the actual drain through the last response. The client checks the command against InferenceX replay generation, records the exact invocation and runs the InferenceX scorer. This standalone deployment has no power producer and sets `REQUIRE_POWER=0`. Do not report power efficiency from these runs.
 
 For every point, check the profile phase duration, successful requests, errors, drain cancellations, build receipts and `client/status.json`. Require the official scorer and [native quality gates](quality/QUALITY.md) to pass, including SPEED-Bench, GSM8K and GPQA Diamond when applicable. Verify the two deployments with `quality/compare_runs.py`. Use only the resulting full-hour score files in [the MI355X comparison](COMPARE.md). A single GB300 measurement must meet the interactivity, total throughput, output throughput and P90 TTFT requirements of one MI355X row, at any client concurrency. Report coverage independently at levels 1, 2 and 3. Use `--uplift-percent 50` for the stretch objective and repeat `--baseline` once per unmodified SGLang control. The [comparison tool](COMPARE.md) checks the numerical criteria only.
 
@@ -239,7 +239,7 @@ python -B "$RECIPE/qualify.py" pair "$TIMED_RUN" "$NATIVE_RUN"
 refs=(--reference "primary=$PRIOR")
 if [[ -n $SECOND_PRIOR ]]; then refs+=(--reference "repeat=$SECOND_PRIOR"); fi
 python -B "$RECIPE/score_release.py" "$TIMED_RUN" "$NATIVE_RUN" \
-    --grace-seconds 600 --price 2.31 "${refs[@]}"
+    --grace-seconds 480 --price 2.31 "${refs[@]}"
 ```
 
 Require zero request errors and cancellations, P90 TTFT strictly below 1 s

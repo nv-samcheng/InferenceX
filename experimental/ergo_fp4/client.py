@@ -110,7 +110,7 @@ def plan_for(
     require(
         plan.replay.duration == 3600
         and plan.replay.warmup_grace_period == "3600"
-        and (not fleet or plan.replay.benchmark_grace_period == "600")
+        and (not fleet or plan.replay.benchmark_grace_period == "480")
         and plan.replay.loader == LOADER
         and not plan.replay.unsafe_override
         and plan.chat_budget is None,

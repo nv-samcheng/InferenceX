@@ -427,7 +427,7 @@ class DeployTest(Scratch):
             )
             self.assertIn("http://h1-0:8000", " ".join(argv))
             self.assertEqual(qualify.option(argv, "--benchmark-duration"), "3600")
-            self.assertEqual(qualify.option(argv, "--benchmark-grace-period"), "600")
+            self.assertEqual(qualify.option(argv, "--benchmark-grace-period"), "480")
             for w in layout["workers"]:
                 self.assertIn(f"http://{w['head_ip']}:30000/metrics", argv)
             self.assertEqual(env["INFERENCEX_WORKER_MEMORY_MIB"], str(6 * 920000))

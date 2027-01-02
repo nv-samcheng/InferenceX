@@ -432,7 +432,7 @@ def resolve(ix: Path, point: str, patch: Json, revision: str) -> Json:
     env.pop("RECIPE_FINGERPRINT")
     env.update(DISAGG="true" if disagg else "false", CONC=conc, CONC_LIST=conc)
     # A short grace can cancel long responses issued near the end of the send window.
-    env["AIPERF_BENCHMARK_GRACE_PERIOD"] = "600"
+    env["AIPERF_BENCHMARK_GRACE_PERIOD"] = "480"
     endpoints, total, label = {}, 0, []
     host_gb = store_gib = 0.0
     for prefix in ("PREFILL", "DECODE"):

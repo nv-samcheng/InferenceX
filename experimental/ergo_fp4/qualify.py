@@ -144,7 +144,7 @@ def check_fleet_replay(
         and phases[0]["duration"] == WINDOW
         and phases[0]["warmup_requests_per_lane"] == 10
         and phases[0]["agentic_warmup_grace_period"] == WINDOW
-        and phases[0]["grace_period"] == 600,
+        and phases[0]["grace_period"] == 480,
         "unexpected AgentX profile or grace period",
     )
     warmup = re.findall(
@@ -344,7 +344,7 @@ def timed(run: Path) -> Json:
             option(argv, "--benchmark-grace-period")
             == env.get("AIPERF_BENCHMARK_GRACE_PERIOD")
             == cfg["client_env"].get("AIPERF_BENCHMARK_GRACE_PERIOD")
-            == "600",
+            == "480",
             "benchmark grace argument",
         )
     require("--random-seed" not in argv, "non-default seed")

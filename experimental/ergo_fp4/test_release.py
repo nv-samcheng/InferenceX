@@ -255,7 +255,7 @@ class QualifyTest(Scratch):
         phase = dict(
             kind="profiling",
             duration=3600,
-            grace_period=600.0,
+            grace_period=480.0,
             warmup_requests_per_lane=10,
             agentic_warmup_grace_period=3600,
         )
@@ -279,11 +279,11 @@ class QualifyTest(Scratch):
             )
 
         check()
-        with mock.patch.dict(stats, grace_period_timeout=True, end_ns=stop + 601 * 10**9):
-            with mock.patch.dict(record, request_end_ns=stop + 600 * 10**9):
+        with mock.patch.dict(stats, grace_period_timeout=True, end_ns=stop + 481 * 10**9):
+            with mock.patch.dict(record, request_end_ns=stop + 480 * 10**9):
                 check()
             with (
-                mock.patch.dict(record, request_end_ns=stop + 600 * 10**9 + 1),
+                mock.patch.dict(record, request_end_ns=stop + 480 * 10**9 + 1),
                 self.assertRaisesRegex(ValueError, "out-of-window"),
             ):
                 check()

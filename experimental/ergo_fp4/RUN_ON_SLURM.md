@@ -40,7 +40,7 @@ The placement checks below assume OCI-JHB host naming, a single NVL72 block and 
 batch allocation of 1.5 to 4 hours under normal QoS, or up to 2 hours under short QoS.
 Choose a limit that covers startup, warmup and the full run. A job that reaches its limit fails.
 After readiness the controller requires at least `5200 + 5 * clients` seconds
-for timed jobs, including client startup, warmup, 3,600 s send, up to 600 s
+for timed jobs, including client startup, warmup, 3,600 s send, up to 480 s
 drain, scoring and shutdown. Native requires at least 3,000 seconds. Reserve
 another 120 seconds for Slurm's early TERM signal. These are admission
 checks, not substitutes for an adequate startup margin.
@@ -258,7 +258,7 @@ if cfg["client_env"]["DURATION"] != "3600" or cfg["client_env"]["AIPERF_EXPERIME
     raise ValueError("expected a full AgentX window")
 if cfg["client_env"]["EVAL_ONLY"] != str(cfg["ergo_mode"] == "native").lower():
     raise ValueError("wrong EVAL_ONLY")
-if fleet and cfg["client_env"]["AIPERF_BENCHMARK_GRACE_PERIOD"] != "600":
+if fleet and cfg["client_env"]["AIPERF_BENCHMARK_GRACE_PERIOD"] != "480":
     raise ValueError("unexpected AgentX drain grace")
 if not point.endswith({"agentx": "final", "native": "quality"}[cfg["ergo_mode"]]):
     raise ValueError("point and mode disagree")

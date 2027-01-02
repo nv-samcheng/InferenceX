@@ -76,7 +76,9 @@ output-length oracle. The service is SGLang, not Dynamo. The timed client
 records the stock AgentX HTTP transport digest, not a Dynamo handler.
 
 Router shutdown and AgentX drain are independent. The seven profiles allow
-600 seconds for outstanding responses after the 3,600-second send window.
+480 seconds for outstanding responses after the 3,600-second send window.
+AgentX can wait for a session join after the last reply. Include that
+wait, export, scoring and cleanup when tracking GPU inactivity.
 Use phase credit accounting **and** the per-request export. A router HTTP 200
 does not establish that a streaming response finished.
 
