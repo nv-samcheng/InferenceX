@@ -1,0 +1,181 @@
+# Additional serving overrides admitted after review, beyond the built-in sets in render.py.
+# Each entry maps a key to the list of admitted values, or to "any". Use null to admit removal.
+# Settings that define precision, model identity, topology or acceptance are always refused.
+# Deployable recipes must also satisfy exact.yaml.
+# `expect` maps a setting to the log message that shows it took effect. `expect_every_rank`
+# maps a setting to a pattern that every rank must log, and `fallbacks` lists patterns of
+# messages that report a fallback. `superseded` lifts
+# built-in combination rules for recipes that set a listed trigger.
+args:
+  cuda-graph-bs-decode: any
+  decode-log-interval: any
+  disaggregation-decode-first-token-stream: any
+  hicache-size: any
+  hicache-write-policy: any
+  max-prefill-tokens: any
+  min-free-slots-delay: any
+  prefill-max-requests: any
+  shortest-prefill-aging-factor: any
+  stream-interval: any
+  strip-thinking-cache: any
+  swa-full-tokens-ratio: any
+  tokenizer-worker-num: any
+  watchdog-timeout: any
+env:
+  SGLANG_DISABLE_THP: ['1']
+  SGLANG_DP_BALANCE_REQUEST_TOKENS: any
+  SGLANG_ERGO_LONG_TEXT_THREADS: any
+  SGLANG_ERGO_OWNER_TAIL_CFG: any
+  SGLANG_ERGO_PE8_FRONT_CHECK_CASES: any
+  SGLANG_ERGO_TAIL_GRAPH_CFG: any
+  SGLANG_ERGO_TOKEN_CACHE_MAX_TOKENS: any
+  SGLANG_ERGO_TOKEN_CACHE_MIN_CHARS: any
+  SGLANG_OPT_BQV_SCHEDULE_V2: any
+  SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND: any
+  SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS: any
+  SGLANG_OPT_DSPARK_COMMIT_PROJ_COLUMNS_EXACT: any
+  SGLANG_OPT_DSPARK_PACKED_Q_MIN_BATCH: any
+  SGLANG_OPT_ERGO_AR_NORM_SMALL_ATTN: any
+  SGLANG_OPT_ERGO_BATCH_ENCODE_THREADS: any
+  SGLANG_OPT_ERGO_DP_FAST_PATHS: any
+  SGLANG_OPT_ERGO_DRAFT: any
+  SGLANG_OPT_ERGO_DRAFT_CFG: any
+  SGLANG_OPT_ERGO_EP8_REPLICAS: any
+  SGLANG_OPT_ERGO_EP8_REPLICAS_DECODE: any
+  SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE: any
+  SGLANG_OPT_ERGO_EP8_REPLICAS_STEP_VOTES: any
+  SGLANG_OPT_ERGO_EP8_REPLICAS_VERIFY: any
+  SGLANG_OPT_ERGO_EP8_REPLICAS_XOR: any
+  SGLANG_OPT_ERGO_EP_REPLICAS_MAX_ROWS: any
+  SGLANG_OPT_ERGO_EP_REPLICAS_MIN_ROWS: any
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS: any
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8: any
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8_CFG: any
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS_CFG: any
+  SGLANG_OPT_ERGO_EXACT_WALK: any
+  SGLANG_OPT_ERGO_EXPERT_BALANCE: any
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_MAX_ROWS: any
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: any
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL_MIN_TOKENS: any
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_SWAPS: any
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_VERIFY: any
+  SGLANG_OPT_ERGO_GB_QKV_VECTOR_MAILBOX: any
+  SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE: any
+  SGLANG_OPT_ERGO_MEGA_MOE_DP: any
+  SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M_MAX_ROWS: any
+  SGLANG_OPT_ERGO_MOE_TUNE_ONCE: any
+  SGLANG_OPT_ERGO_OWNER_TAIL: any
+  SGLANG_OPT_ERGO_PE8_EARLY_SHARED: any
+  SGLANG_OPT_ERGO_PE8_FRONT: any
+  SGLANG_OPT_ERGO_PE_RAW_PRELOAD: any
+  SGLANG_OPT_ERGO_PREFILL_DRAFT_FC_ROWS: any
+  SGLANG_OPT_ERGO_PREFILL_PEER_EMBED: any
+  SGLANG_OPT_ERGO_PREFILL_STRICT_NORMS: any
+  SGLANG_OPT_ERGO_QKV_LEADER_LOADS: any
+  SGLANG_OPT_ERGO_SIDE_GLUE: any
+  SGLANG_OPT_ERGO_SP_EXACT_OVERLAP: any
+  SGLANG_OPT_ERGO_SP_EXACT_QKV: any
+  SGLANG_OPT_ERGO_SP_EXACT_UP: any
+  SGLANG_OPT_ERGO_SP_OWNER_DOWN: any
+  SGLANG_OPT_ERGO_SP_OWNER_WO: any
+  SGLANG_OPT_ERGO_SWA_VERIFY_PRELOAD: any
+  SGLANG_OPT_ERGO_TAIL_GRAPH: any
+  SGLANG_OPT_ERGO_TAIL_OVERLAP: any
+  SGLANG_OPT_ERGO_TOP_P_SM103_RADIX: any
+  SGLANG_OPT_ERGO_TP8_VOCAB_PUSH_INTO: any
+  SGLANG_OPT_ERGO_VERIFY_VECTOR_NORMS: any
+  SGLANG_OPT_ERGO_WO_OWNER_MIN_ROWS: any
+  SGLANG_OPT_ERGO_XSP_CFG: any
+  SGLANG_OPT_ERGO_XSP_MAX_TOKENS: any
+  SGLANG_OPT_ERGO_XSP_MIN_TOKENS: any
+  SGLANG_OPT_ERGO_XSP_WIDE: any
+  SGLANG_OPT_EXACT_LOAD_BACK_SPAN: any
+  SGLANG_OPT_FREEZE_ENV_READS: ['1']
+  SGLANG_OPT_HICACHE_DRAFT_WINDOW_RATIO: any
+  SGLANG_OPT_HICACHE_FABRIC_BLOCK_QUOTA: any
+  SGLANG_OPT_HICACHE_FABRIC_GB: any
+  SGLANG_OPT_HICACHE_FABRIC_LENDERS: any
+  SGLANG_OPT_HICACHE_FABRIC_LEND_GB: any
+  SGLANG_OPT_HICACHE_FABRIC_LOCAL_GB: any
+  SGLANG_OPT_HICACHE_FABRIC_PORT: any
+  SGLANG_OPT_KV_RETAIN_KEEP_BACK: any
+  SGLANG_OPT_KV_RETAIN_LOG_EVERY: any
+  SGLANG_OPT_KV_RETAIN_MIN_LEN: any
+  SGLANG_OPT_KV_RETAIN_PROMPT_ONLY: any
+  SGLANG_OPT_KV_RETAIN_SPARSE: any
+  SGLANG_OPT_LINKER_FETCH: any
+  SGLANG_OPT_LINKER_OFFLOAD: any
+  SGLANG_OPT_MOONCAKE_DIRECT_KV: any
+  SGLANG_OPT_PREFILL_TIME_BUDGET: any
+  SGLANG_OPT_SCHEDULER_SHM_SYNC: ['1']
+  SGLANG_OPT_SCHEDULER_SHM_SYNC_LEADER_TCP: ['1']
+  SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST: ['1']
+  SGLANG_OPT_TRTLLM_MHA_CTX_GROUPS: any
+  SGLANG_OPT_TRTLLM_MHA_CTX_HOST_OFFSETS: any
+  SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_POSTINIT: any
+  SGLANG_SET_CPU_AFFINITY: ['1']
+  SGLANG_TIMEOUT_KEEP_ALIVE: any
+expect:
+  SGLANG_OPT_DISAGG_PREFILL_FENCED_SEND: PD prefill fenced last send on
+  SGLANG_OPT_DISAGG_PREFILL_LATE_INTAKE_MS: PD prefill late intake on
+  SGLANG_OPT_ERGO_DRAFT: Ergo draft on
+  SGLANG_OPT_ERGO_EP8_REPLICAS_DECODE: Ergo EP8 decode-driven replica refresh on
+  SGLANG_OPT_ERGO_EP8_REPLICAS_EXCHANGE: Ergo MegaMoE replica route exchange on
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS: Ergo exact split experts enabled
+  SGLANG_OPT_ERGO_EXACT_SPLIT_EXPERTS8: Ergo exact split experts enabled
+  SGLANG_OPT_ERGO_EXPERT_BALANCE: Ergo expert balance on
+  SGLANG_OPT_ERGO_EXPERT_BALANCE_PREFILL: Ergo expert balance on
+  SGLANG_OPT_ERGO_GB_QKV_VECTOR_MAILBOX: Ergo GB300 target Wqkv vector mailbox on
+  SGLANG_OPT_ERGO_MEGA_MOE_DG_TUNE: Ergo MegaMoE tuned DeepGEMM header c4ea982af9ea1ba18d04c474513edecbfde9aed8f008040b7f2c39735ece69dd
+  SGLANG_OPT_ERGO_MEGA_MOE_DP: Ergo MegaMoE wide-exact-v2 DeepGEMM header 533a298ab508047896d07849ee9c9f38158ee1e25762edf9d106464f206f76a6
+  SGLANG_OPT_ERGO_MEGA_MOE_FUSED_GATE: Ergo MegaMoE fused gate dispatch loaded
+  SGLANG_OPT_ERGO_MOE_TUNE_ONCE: 'FlashInfer autotune: profiling pool owner active'
+  SGLANG_OPT_ERGO_OWNER_TAIL: Ergo owner tail bound
+  SGLANG_OPT_ERGO_PE8_FRONT: Persistent experts front pass on
+  SGLANG_OPT_ERGO_PREFILL_PEER_EMBED: Ergo prefill peer embedding on
+  SGLANG_OPT_ERGO_ROUTER_GEMV_TOKEN_MAJOR: Ergo token-major router loaded
+  SGLANG_OPT_ERGO_SP_EXACT_OVERLAP: Ergo exact SP prefill on
+  SGLANG_OPT_ERGO_SP_EXACT_QKV: Ergo exact SP prefill on
+  SGLANG_OPT_ERGO_SP_EXACT_UP: Ergo exact SP prefill on
+  SGLANG_OPT_ERGO_SP_OWNER_DOWN: down True, 2048-
+  SGLANG_OPT_ERGO_SP_OWNER_WO: 'Ergo owner-side SP projections on: wo True'
+  SGLANG_OPT_ERGO_TAIL_GRAPH: Ergo tail graph bound
+  SGLANG_OPT_ERGO_XSP_MIN_TOKENS: Ergo exact SP verify on
+  SGLANG_OPT_ERGO_XSP_WIDE: Ergo exact SP verify wide on
+  SGLANG_OPT_HICACHE_FABRIC_LENDERS: HiCache fabric mapping
+  SGLANG_OPT_HICACHE_FABRIC_LEND_GB: lending up to
+  SGLANG_OPT_KV_RETAIN_KEEP_BACK: kv_retention enabled
+  SGLANG_OPT_LINKER_FETCH: Linker fast fetch on
+  SGLANG_OPT_LINKER_OFFLOAD: Linker fast offload on
+  SGLANG_OPT_MOONCAKE_DIRECT_KV: 'direct KV: '
+  SGLANG_OPT_PREFILL_TIME_BUDGET: Prefill time budget enabled
+  SGLANG_OPT_TRTLLM_MHA_CTX_GROUPS: trtllm_mha context groups on
+superseded: {}
+expect_every_rank:
+  SGLANG_OPT_ERGO_AR_NORM_SMALL_ATTN: 'Ergo early boundaries: .*attn=True'
+  SGLANG_OPT_ERGO_EXACT_WALK: Ergo exact walk on
+  SGLANG_OPT_ERGO_PE8_EARLY_SHARED: 'Ergo early boundaries: moe=True'
+  SGLANG_OPT_ERGO_PE8_FRONT: Persistent experts front pass on
+  SGLANG_OPT_ERGO_QKV_LEADER_LOADS: Ergo QKV leader loads on
+  SGLANG_OPT_ERGO_TAIL_OVERLAP: Ergo tail graph captured .*overlap=1
+  SGLANG_OPT_LINKER_FETCH: Linker fast fetch on
+  SGLANG_OPT_LINKER_OFFLOAD: Linker fast offload on
+  SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_POSTINIT: SWA_POSTINIT active
+fallbacks:
+- 'Ergo[^:]*: .*(keeping stock|keeping all-reduce|not used|self-check failed|stay on MegaMoE|unavailable|fused walk off|declined|no remapping|no fused QK|launch failed|differ from|FP32 fallback|skipped \()'
+- SGLANG_OPT_(ERGO|BQV)_\w+ (ignored|not used|needs)
+- 'Ergo tail graph( off|: )'
+- 'Ergo draft on: stages=\S*ar\S* ar=False'
+- front pass off
+- Ergo (early boundaries|exact walk|QKV leader loads) off
+- SWA postinit plan
+- columns check.*-> replicated
+- Ergo exact SP verify.*(-> replicated|-> serial|stay replicated|-> copied|no green context)
+- trtllm_mha context groups off
+- CTX_GROUPS ignored
+- dynamic replica selection skipped
+- replica bytes differ
+- LINKER_OFFLOAD keeps the stock writer
+- LINKER_FETCH keeps the stock read path
+- 'direct KV: .*(staying on Mooncake|stays on Mooncake|not exported|differ from Mooncake|failed)'
+- Mooncake prefetch load batch failed

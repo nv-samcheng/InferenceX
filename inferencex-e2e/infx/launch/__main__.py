@@ -3,7 +3,8 @@
 ``run`` exits with the point's return code (128 + N after signal N) and leaves its record,
 ``job_event.json``, in the workspace; ``check-power`` fails when that record says the job
 measured power but left no power package; ``cleanup`` has the runner's cluster backend remove
-what earlier launches on the runner left behind.
+what earlier launches on the runner left behind. ``submit-ergo`` submits a sealed standalone
+Ergo deployment and returns without waiting for it.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import yaml
 
 from infx.bench.proc import status
 from infx.clusters import Cluster, resolve_cluster
-from infx.launch import drivers
+from infx.launch import drivers, ergo
 from infx.launch.backends import BACKENDS, backend_class
 from infx.launch.backends.base import BackendError
 from infx.launch.context import LaunchError
@@ -101,7 +102,7 @@ def _cleanup(runner_config: Path | None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parse ``argv``, run the ``run``, ``check-power`` or ``cleanup`` command; return its code."""
+    """Run the selected launcher command and return its exit code."""
     parser = argparse.ArgumentParser(prog="python -m infx.launch", description=__doc__)
     parser.add_argument(
         "--runner-config",
@@ -113,7 +114,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("run", help="launch the benchmark described by the environment")
     commands.add_parser("check-power", help="fail when the job left no power package")
     commands.add_parser("cleanup", help="remove this runner's leftover jobs and wait for them")
+    ergo.configure(commands.add_parser("submit-ergo", help="submit a sealed Ergo deployment"))
     args = parser.parse_args(argv)
+    if args.command == "submit-ergo":
+        return ergo.submit(args)
     if args.command == "run":
         return _run(args.runner_config)
     if args.command == "check-power":
