@@ -10,6 +10,7 @@ import build_server
 import offload
 import qualify
 import render
+import score_release
 import yaml
 from server import deepgemm_proof
 from test_compare import fixture
@@ -260,7 +261,7 @@ class QualifyTest(Scratch):
             agentic_warmup_grace_period=3600,
         )
         export = dict(
-            aiperf_version="1.0.14",
+            aiperf_version="1.0.15",
             input_config=dict(scenario="agentx", phases=[phase]),
             metadata=dict(submission_valid=True),
             run_info=dict(random_seed=42),
@@ -279,6 +280,11 @@ class QualifyTest(Scratch):
             )
 
         check()
+        with (
+            mock.patch.dict(export, aiperf_version="1.0.14"),
+            self.assertRaisesRegex(ValueError, "AgentX profile"),
+        ):
+            check()
         with mock.patch.dict(stats, grace_period_timeout=True, end_ns=stop + 481 * 10**9):
             with mock.patch.dict(record, request_end_ns=stop + 480 * 10**9):
                 check()
@@ -340,8 +346,28 @@ class QualifyTest(Scratch):
         with self.assertRaises(ValueError):
             qualify.load_check(text.replace("peak_open=20", "peak_open=19"), 20)
 
+    def test_standard_verifier_and_reference_only_curve(self) -> None:
+        cfg = render.resolve(IX, "tp8c9x", {"template": "tp8c14"}, REV)
+        cfg["official"]["ergo_fleet"] = {"workers": {"agg": 1}}
+        reference = self.dir / "reference.json"
+        reference.write_text(json.dumps(cfg))
+        self.assertEqual(qualify.golden(cfg, 7), 4.03)
+        self.assertEqual(score_release.golden(self.dir, 7), 4.03)
+        with self.assertRaisesRegex(ValueError, "AgentX version"):
+            score_release.timed_curve("1.0.14", reference=False)
+
+        cfg["golden_acceptance_length"] = "4.07"
+        reference.write_text(json.dumps(cfg))
+        with self.assertRaisesRegex(ValueError, "golden mismatch"):
+            score_release.golden(self.dir, 7)
+        prior = score_release.timed_curve("1.0.14", reference=True)
+        self.assertEqual(score_release.golden(self.dir, 7, prior), 4.07)
+
+        cfg["official"]["roles"]["agg"]["args"]["speculative-use-block-verification"] = True
+        with self.assertRaisesRegex(ValueError, "standard DSpark"):
+            qualify.golden(cfg, 7)
+
     def test_acceptance(self) -> None:
-        self.assertEqual(qualify.golden(7), 4.07)
         (self.dir / "metrics.before.prom").write_text(counters(0, 0, 0))
         (self.dir / "metrics.after.prom").write_text(counters(10, 410, 100))
         self.assertEqual(qualify.realized_acceptance(self.dir), 4.0)

@@ -222,6 +222,12 @@ The additional `score_release.py` replay and its `--reference` inputs are
 control or a different configuration at the same concurrency. Supply
 stock scores to [compare.py](COMPARE.md) separately.
 
+Both services require AgentX 1.0.15 and the standard-verification DSpark
+curve. Only `--reference` accepts a timed AgentX 1.0.14 run measured with
+the `probabilistic-block` curve and standard verification. Its original
+target, harness, cancellations and failed checks are reported alongside
+the deltas. It cannot qualify either service or a reproduction.
+
 Run from the pinned packing environment after the [job and cleanup checks](RUN_ON_SLURM.md#check-the-run).
 Set `TIMED_RUN` and `NATIVE_RUN` to collected directories and `PRIOR` to the full
 timed run directory of the same point. Repeat `--reference` for each baseline.

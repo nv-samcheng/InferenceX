@@ -18,19 +18,15 @@ import offload
 import yaml
 from compare import LEVELS, TARGETS, compare
 from pack_server import load_pins
-from score_release import drain_deadline, failed_request
+from score_release import AGENTX, CURVE, drain_deadline, failed_request
 
 from infx.results.agentic import build_result, spec_decode
 from infx.results.agentic.artifacts import load_records_with_accounting
 from infx.results.agentic.common import round_floats
 from infx.results.agentic.validate_agentic_result import validate_result
+from infx.srt_slurm import al_gate
 
 HERE = Path(__file__).resolve().parent
-CURVE = (
-    HERE.parents[1]
-    / "inferencex-e2e/infx/golden_al_distribution"
-    / "ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml"
-)
 WINDOW = 3600
 TRACES = "393"
 # Counter-derived acceptance on aggregated runs sits 0.05-0.2% below the golden value.
@@ -58,10 +54,17 @@ def option(argv: list[str], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
 
-def golden(block: int) -> float:
-    curve = yaml.safe_load(CURVE.read_text())["ergo-mxfp8"]["thinking_on"]
-    require(block in curve, f"no golden acceptance length for depth {block}")
-    return float(curve[block])
+def golden(cfg: Json, block: int) -> float:
+    env = cfg["client_env"]
+    gate = al_gate.plan(cfg["official"], env["FRAMEWORK"], env)
+    require(
+        gate is not None
+        and gate.get("curve") == CURVE.stem
+        and gate["draft_tokens"] == block
+        and env["THINKING_MODE"] == "thinking_on",
+        "expected the standard DSpark gate at the launched depth",
+    )
+    return gate["golden_acceptance_length"]
 
 
 def phase(log: str) -> Json:
@@ -135,7 +138,7 @@ def check_fleet_replay(
     """Check the resolved AgentX profile and credits, including those absent from JSONL."""
     phases = export["input_config"]["phases"]
     require(
-        export["aiperf_version"] == "1.0.14"
+        export["aiperf_version"] == AGENTX
         and export["input_config"]["scenario"] == "agentx"
         and export["metadata"]["submission_valid"] is True
         and export["run_info"]["random_seed"] == 42
@@ -359,7 +362,7 @@ def timed(run: Path) -> Json:
     )
 
     block = mode["block_size"]
-    target = golden(block)
+    target = golden(cfg, block)
     require(
         float(cfg["golden_acceptance_length"]) == target,
         "acceptance differs from curve",
@@ -393,6 +396,7 @@ def timed(run: Path) -> Json:
     require(not errors, f"official validation failed: {errors}")
     records, accounting = load_records_with_accounting(art / "profile_export.jsonl")
     export = read(art / "profile_export_aiperf.json")
+    require(meta["agentx"] == export["aiperf_version"] == AGENTX, "wrong AgentX version")
     if is_fleet:
         check_fleet_replay(log, stats, records, accounting, export)
     fresh = round_floats(
@@ -534,6 +538,12 @@ def pair(run: Path, native: Path) -> Json:
     verdict = read(native / "quality/quality.json")
     require(verdict["status"] == "pass", "native validation failed")
     require(verdict["concurrency"] == result["conc"], "native concurrency differs")
+    require(
+        verdict["agentx_version"] == AGENTX
+        and verdict["speed"]["curve"] == CURVE.stem
+        and verdict["speed"]["golden_acceptance_length"] == result["golden_acceptance"],
+        "Native protocol differs from timed replay",
+    )
     if "offload" in result:
         other = offload.audit(native, read(native / "reference.json"), read(native / "layout.json"))
         require(other == result["offload"], "Native and timed offload capacities differ")

@@ -21,12 +21,9 @@ import yaml
 
 Json = dict[str, Any]
 WINDOW = 3600
-AGENTX = "1.0.14"
-CURVE = (
-    Path(__file__).resolve().parents[2]
-    / "inferencex-e2e/infx/golden_al_distribution"
-    / "ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml"
-)
+AGENTX = "1.0.15"
+CURVES = Path(__file__).resolve().parents[2] / "inferencex-e2e/infx/golden_al_distribution"
+CURVE = CURVES / "ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml"
 
 
 def require(condition: object, reason: str) -> None:
@@ -43,11 +40,20 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def golden(run: Path, block: int) -> float:
+def timed_curve(version: str, *, reference: bool) -> Path:
+    if reference and version == "1.0.14":
+        return CURVES / "ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml"
+    require(version == AGENTX, "unexpected AgentX version")
+    return CURVE
+
+
+def golden(run: Path, block: int, curve: Path = CURVE) -> float:
     cfg = read(run / "reference.json")
     env = cfg["client_env"]
     require(
         env["MODEL"] == "Amazon-FMR/Ergo"
+        and env["MODEL_PREFIX"] == "ergo"
+        and env["FRAMEWORK"] == "sglang"
         and env["SPEC_ALGORITHM"] == "dspark"
         and env["SPEC_DRAFT_MODEL"] == "Amazon-FMR/Ergo-dspark"
         and env["THINKING_MODE"] == "thinking_on",
@@ -58,12 +64,19 @@ def golden(run: Path, block: int) -> float:
         roles.append(variant)
     require(
         type(block) is int
-        and {role["args"]["speculative-dspark-block-size"] for role in roles} == {block},
-        "draft length mismatch",
+        and roles
+        and all(
+            role["args"]["speculative-algorithm"] == "DSPARK"
+            and role["args"]["speculative-draft-model-path"] == env["SPEC_DRAFT_MODEL"]
+            and role["args"]["speculative-dspark-block-size"] == block
+            and not role["args"].get("speculative-use-block-verification")
+            for role in roles
+        ),
+        "inconsistent standard DSpark roles",
     )
-    curve = yaml.safe_load(CURVE.read_text())["ergo-mxfp8"][env["THINKING_MODE"]]
-    require(block in curve, f"no golden acceptance for draft length {block}")
-    target = float(curve[block])
+    cells = yaml.safe_load(curve.read_text())["ergo-mxfp8"][env["THINKING_MODE"]]
+    require(block in cells, f"no golden acceptance for draft length {block}")
+    target = float(cells[block])
     require(float(cfg["golden_acceptance_length"]) == target, "reference golden mismatch")
     return target
 
@@ -85,6 +98,10 @@ def check_launch(run: Path, mode: Json, gpus: int) -> None:
             rank["slurm_job_id"] == mode["slurm_job_id"]
             and rank["config_sha256"] == mode["config_sha256"]
             and rank["mode"] == mode["mode"]
+            and "SGLANG_DSPARK_USE_GREEDY_DRAFT" not in rank["env"]
+            and not any(
+                a.partition("=")[0] == "--speculative-use-block-verification" for a in rank["argv"]
+            )
             and simulation == mode["simulation"],
             f"inconsistent launch on server {i}",
         )
@@ -231,7 +248,7 @@ def profile(path: Path, window: Json, gpus: int) -> Json:
     )
 
 
-def timed(run: Path, price: float) -> Json:
+def timed(run: Path, price: float, *, reference: bool = False) -> Json:
     client = run / "client"
     mode, layout = read(run / "server-mode.json"), read(run / "layout.json")
     [file] = client.glob("*_conc*.json")
@@ -240,12 +257,20 @@ def timed(run: Path, price: float) -> Json:
     out = client / f"conc_{conc}"
     art = out / "aiperf_artifacts"
     raw, aggregate = art / "profile_export.jsonl", art / "profile_export_aiperf.json"
+    export = read(aggregate)
+    version = export["aiperf_version"]
+    curve = timed_curve(version, reference=reference)
+    metadata = client / "metadata.json"
     hashes = set((client / "SHA256SUMS").read_text().splitlines())
-    for path in (raw, aggregate, out / "benchmark.log", file, client / "status.json"):
+    for path in (raw, aggregate, out / "benchmark.log", file, client / "status.json", metadata):
         require(f"{digest(path)}  ./{path.relative_to(client)}" in hashes, f"digest {path.name}")
     status = read(client / "status.json")
+    meta = read(metadata)
     require(
-        status["job_id"] == mode["slurm_job_id"] and status["point"] == mode["point"],
+        status["job_id"] == meta["job_id"] == mode["slurm_job_id"]
+        and status["point"] == meta["point"] == mode["point"]
+        and meta["reference_sha256"] == mode["config_sha256"]
+        and meta["agentx"] == version,
         "timed job identity",
     )
     require(
@@ -254,7 +279,7 @@ def timed(run: Path, price: float) -> Json:
     )
     require(mode["launch_verified"] and mode["mode"] == "agentx", "timed launch")
     block = mode["block_size"]
-    target = golden(run, block)
+    target = golden(run, block, curve)
     sim = mode["simulation"]
     require(
         float(sim["SGLANG_SIMULATE_ACC_LEN"]) == target
@@ -271,7 +296,6 @@ def timed(run: Path, price: float) -> Json:
         "GPU denominator",
     )
     check_launch(run, mode, gpus)
-    export = read(aggregate)
     config = export["input_config"]
     [plan] = config["phases"]
     [dataset] = config["datasets"]
@@ -290,11 +314,10 @@ def timed(run: Path, price: float) -> Json:
         "sampling configuration",
     )
     require(
-        export["aiperf_version"] == AGENTX
-        and dataset["entries"] == 393
+        dataset["entries"] == 393
         and dataset["dataset"] == "semianalysis_cc_traces_weka_062126"
         and export["run_info"]["random_seed"] == 42,
-        "client or trace mismatch",
+        "trace mismatch",
     )
     window = phase((out / "benchmark.log").read_text(), conc)
     deadline = drain_deadline(window["send_ns"][1], plan["grace_period"])
@@ -344,6 +367,8 @@ def timed(run: Path, price: float) -> Json:
         job=status["job_id"],
         point=status["point"],
         concurrency=conc,
+        agentx_version=version,
+        curve=curve.stem,
         draft_tokens=block,
         golden_acceptance_length=target,
         gpus=gpus,
@@ -475,12 +500,17 @@ def native(run: Path, reference: Json, replay: Json) -> Json:
         "SPEED-Bench accounting",
     )
     check = report["speed"]
+    validation = read(root / "speed/validation.json")
     require(
-        check["curve"] == CURVE.stem
-        and read(root / "speed/validation.json")["curve_sha256"] == digest(CURVE)
+        all(r["agentx_version"] == AGENTX for r in (replay, report, validation))
+        and all(
+            r["curve"] == CURVE.stem
+            and r["golden_acceptance_length"] == target
+            and r["draft_tokens"] == block
+            for r in (replay, report, check, validation)
+        )
+        and validation["curve_sha256"] == digest(CURVE)
         and check["thinking_mode"] == "thinking_on"
-        and check["golden_acceptance_length"] == target
-        and check["draft_tokens"] == block
         and check["accepted_tokens"] == speed["accepted"]
         and check["verifications"] == speed["steps"]
         and check["ratio"] == round(speed["ratio"], 4),
@@ -532,6 +562,9 @@ def comparison(current: Json, prior: Json) -> Json:
     return dict(
         job=prior["job"],
         delta_pct=delta,
+        prior_agentx_version=prior["agentx_version"],
+        prior_curve=prior["curve"],
+        prior_golden_acceptance_length=prior["golden_acceptance_length"],
         prior_failed_checks=prior["failed_checks"],
         prior_grace_seconds=prior["grace_seconds"],
         prior_cancelled=prior["cancelled"],
@@ -558,7 +591,7 @@ def main() -> int:
         for item in args.reference:
             label, path = item.split("=", 1)
             require(label and path and label not in refs, "missing or duplicate reference")
-            refs[label] = comparison(current, timed(Path(path), args.price))
+            refs[label] = comparison(current, timed(Path(path), args.price, reference=True))
         speed = all(r["both_speeds_ok"] for r in refs.values()) if refs else None
         print(
             json.dumps(
