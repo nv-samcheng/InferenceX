@@ -5,15 +5,9 @@ import hashlib
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from check_weka import REPO, REV, SHA
-
-if TYPE_CHECKING:
-    import pyarrow as pa
-    from datasets.packaged_modules.json.json import Key
 
 
 def prepare(root: Path) -> None:
@@ -30,9 +24,7 @@ def prepare(root: Path) -> None:
         "HUGGINGFACE_HUB_CACHE",
     ):
         os.environ.pop(name, None)
-    import datasets
-    import pyarrow as pa
-    from datasets.packaged_modules.json.json import Json, Key, ujson_dumps, ujson_loads
+    from datasets.packaged_modules.json.json import Json
     from huggingface_hub import hf_hub_download
 
     source = Path(hf_hub_download(REPO, "traces.jsonl", revision=REV, repo_type="dataset"))
@@ -40,34 +32,8 @@ def prepare(root: Path) -> None:
         if hashlib.file_digest(f, "sha256").hexdigest() != SHA:
             raise ValueError("trace checksum mismatch")
 
-    # Materialize the verified JSONL locally so parsing never needs a remote glob.
-    # A single trace can exceed PyArrow's JSON document limit. Use the same
-    # datasets JSON codec, schema and chunk boundaries without reparsing in C++.
-    class LocalTrace(Json):
-        def _generate_tables(self, **_kwargs: object) -> Iterator[tuple[Key, pa.Table]]:
-            with source.open("rb") as f:
-                batch_idx = 0
-                while batch := f.read(self.config.chunksize):
-                    batch += f.readline()
-                    rows = []
-                    for line in batch.splitlines():
-                        row = ujson_loads(line)
-                        row["requests"] = [ujson_dumps(req) for req in row["requests"]]
-                        rows.append(row)
-                    yield Key(0, batch_idx), self._cast_table(pa.Table.from_pylist(rows))
-                    batch_idx += 1
-
-    features = datasets.Features(
-        {
-            "id": datasets.Value("string"),
-            "models": datasets.List(datasets.Value("string")),
-            "block_size": datasets.Value("int64"),
-            "hash_id_scope": datasets.Value("string"),
-            "requests": datasets.List(datasets.Json()),
-        }
-    )
-    builder = LocalTrace(
-        features=features,
+    # Use the verified local file so the stock JSON reader never needs a remote glob.
+    builder = Json(
         dataset_name=REPO.split("/")[1],
         config_name="default",
         hash=REV,
